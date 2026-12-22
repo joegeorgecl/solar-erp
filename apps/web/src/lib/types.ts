@@ -55,6 +55,7 @@ export interface Role {
   description: string | null;
   permissions: string[];
   isSystem: boolean;
+  maxDiscount: number;
   userCount: number;
 }
 

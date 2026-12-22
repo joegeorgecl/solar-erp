@@ -3,21 +3,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Pencil, Plus, Shuffle, Star, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, CheckList, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, cx, useToast } from '../../components/ui';
 import { del, get, patch, post } from '../../lib/api';
-import { STAGE_COLORS, stageColor, useSalesMeta, type Source, type Stage, type StageKind } from '../../lib/sales';
+import { STAGE_COLORS, stageColor, useSalesMeta, type CustomFieldDef, type Source, type Stage, type StageKind } from '../../lib/sales';
 
 type Rule = { id: string; name: string; sourceId: string | null; regionId: string | null; userIds: string[]; active: boolean; sortOrder: number };
 
 export default function SalesSettingsPage() {
-  const [tab, setTab] = useState<'stages' | 'sources' | 'rules'>('stages');
+  const [tab, setTab] = useState<'stages' | 'sources' | 'rules' | 'fields' | 'quotes'>('stages');
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader title="Sales settings" subtitle="Set up how leads move through your sales process." />
       <div className="mb-6 flex gap-1 border-b border-slate-200">
-        {([['stages', 'Stages'], ['sources', 'Lead sources'], ['rules', 'Assignment rules']] as const).map(([k, l]) => (
+        {([['stages', 'Stages'], ['sources', 'Lead sources'], ['rules', 'Assignment rules'], ['fields', 'Custom fields'], ['quotes', 'Quotes']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={cx('-mb-px border-b-2 px-4 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{l}</button>
         ))}
       </div>
-      {tab === 'stages' ? <Stages /> : tab === 'sources' ? <Sources /> : <Rules />}
+      {tab === 'stages' ? <Stages /> : tab === 'sources' ? <Sources /> : tab === 'rules' ? <Rules /> : tab === 'fields' ? <CustomFields /> : <QuoteSettings />}
     </div>
   );
 }
@@ -166,7 +166,10 @@ function Rules() {
     onSuccess: () => { done(); toast('ok', 'Rule saved'); },
   });
   const remove = useMutation({ mutationFn: (r: Rule) => del(`/sales/rules/${r.id}`), onSuccess: done });
-  const toggle = useMutation({ mutationFn: (r: Rule) => patch(`/sales/rules/${r.id}`, { ...r, active: !r.active }), onSuccess: done });
+  const toggle = useMutation({
+    mutationFn: (r: Rule) => patch(`/sales/rules/${r.id}`, { name: r.name, sourceId: r.sourceId, regionId: r.regionId, userIds: r.userIds, active: !r.active }),
+    onSuccess: done,
+  });
 
   if (!meta || rules.isLoading) return <Spinner />;
   const nameOf = (list: { id: string; name: string }[], id: string | null, any: string) => (id ? list.find((x) => x.id === id)?.name ?? '?' : any);
@@ -218,5 +221,109 @@ function Rules() {
         <ErrorText error={save.error} />
       </Modal>
     </>
+  );
+}
+
+const FIELD_TYPES: Record<CustomFieldDef['type'], string> = { TEXT: 'Text', NUMBER: 'Number', DATE: 'Date', SELECT: 'Dropdown', CHECKBOX: 'Yes / no' };
+
+function CustomFields() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const fields = useQuery({ queryKey: ['custom-fields'], queryFn: () => get<CustomFieldDef[]>('/sales/fields') });
+  const [editing, setEditing] = useState<CustomFieldDef | 'new' | null>(null);
+  const [form, setForm] = useState({ label: '', type: 'TEXT' as CustomFieldDef['type'], options: '', required: false, active: true });
+  const done = () => { qc.invalidateQueries({ queryKey: ['custom-fields'] }); qc.invalidateQueries({ queryKey: ['sales-meta'] }); };
+
+  const save = useMutation({
+    mutationFn: () => {
+      const body = { label: form.label, type: form.type, options: form.options.split('\n').map((o) => o.trim()).filter(Boolean), required: form.required, active: form.active };
+      return editing === 'new' ? post('/sales/fields', body) : patch(`/sales/fields/${(editing as CustomFieldDef).id}`, body);
+    },
+    onSuccess: () => { setEditing(null); done(); toast('ok', 'Field saved'); },
+  });
+  const reorder = useMutation({ mutationFn: (ids: string[]) => post('/sales/fields/reorder', { ids }), onSuccess: done });
+  const remove = useMutation({ mutationFn: (f: CustomFieldDef) => del(`/sales/fields/${f.id}`), onSuccess: () => { done(); toast('ok', 'Field deleted'); } });
+
+  if (fields.isLoading || !fields.data) return <Spinner />;
+  const list = fields.data;
+  const move = (i: number, dir: -1 | 1) => { const ids = list.map((f) => f.id); [ids[i], ids[i + dir]] = [ids[i + dir], ids[i]]; reorder.mutate(ids); };
+
+  return (
+    <>
+      <div className="mb-3 flex items-center justify-between gap-4">
+        <p className="text-sm text-slate-500">Extra things you record about each lead, such as roof type or monthly electricity bill. They show on the lead form, the lead page and in import.</p>
+        <Button onClick={() => { save.reset(); setForm({ label: '', type: 'TEXT', options: '', required: false, active: true }); setEditing('new'); }}><Plus className="size-4" /> Add field</Button>
+      </div>
+      {!list.length && <Card className="p-10 text-center text-sm text-slate-500">No custom fields yet.</Card>}
+      {list.length > 0 && (
+        <Card className="divide-y divide-slate-100">
+          {list.map((f, i) => (
+            <div key={f.id} className={cx('flex items-center gap-3 px-4 py-3', !f.active && 'opacity-60')}>
+              <div className="flex flex-col">
+                <button aria-label="Move up" disabled={i === 0 || reorder.isPending} onClick={() => move(i, -1)} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><ArrowUp className="size-3.5" /></button>
+                <button aria-label="Move down" disabled={i === list.length - 1 || reorder.isPending} onClick={() => move(i, 1)} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><ArrowDown className="size-3.5" /></button>
+              </div>
+              <div className="flex-1">
+                <div className="font-medium">{f.label}{f.required && <span className="text-red-600"> *</span>}</div>
+                <div className="text-xs text-slate-500">{FIELD_TYPES[f.type]}{f.type === 'SELECT' && `: ${f.options.join(', ')}`}</div>
+              </div>
+              {!f.active && <Badge>hidden</Badge>}
+              <Button variant="ghost" title="Edit" onClick={() => { save.reset(); setForm({ label: f.label, type: f.type, options: f.options.join('\n'), required: f.required, active: f.active }); setEditing(f); }}><Pencil className="size-4" /></Button>
+              <Button variant="ghost" title="Delete" onClick={() => confirm(`Delete the field "${f.label}"? It disappears from forms. Values already saved on leads are kept but hidden.`) && remove.mutate(f)}><Trash2 className="size-4" /></Button>
+            </div>
+          ))}
+        </Card>
+      )}
+
+      <Modal open={!!editing} title={editing === 'new' ? 'New field' : 'Edit field'} onClose={() => setEditing(null)}
+        footer={<><Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button><Button loading={save.isPending} onClick={() => save.mutate()}>Save</Button></>}>
+        <Field label="Label"><Input autoFocus value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="e.g. Roof type" /></Field>
+        <Field label="Type" hint={editing !== 'new' ? "The type can't be changed after the field is made." : undefined}>
+          <Select disabled={editing !== 'new'} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as CustomFieldDef['type'] })}>
+            {Object.entries(FIELD_TYPES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </Select>
+        </Field>
+        {form.type === 'SELECT' && (
+          <Field label="Choices" hint="One per line.">
+            <textarea rows={4} value={form.options} onChange={(e) => setForm({ ...form, options: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
+          </Field>
+        )}
+        {form.type !== 'CHECKBOX' && (
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-brand-600" checked={form.required} onChange={(e) => setForm({ ...form, required: e.target.checked })} /> Required for new leads</label>
+        )}
+        {editing !== 'new' && (
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-brand-600" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} /> Show on forms</label>
+        )}
+        <ErrorText error={save.error} />
+      </Modal>
+    </>
+  );
+}
+
+function QuoteSettings() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ['quote-settings'], queryFn: () => get<{ quoteTerms: string | null; quoteValidityDays: number }>('/sales/quote-settings') });
+  const [form, setForm] = useState<{ quoteTerms: string; quoteValidityDays: string } | null>(null);
+  const save = useMutation({
+    mutationFn: () => patch('/sales/quote-settings', { quoteTerms: form!.quoteTerms, quoteValidityDays: Number(form!.quoteValidityDays) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['quote-settings'] }); toast('ok', 'Quote settings saved'); },
+  });
+  if (!q.data) return <Spinner />;
+  const f = form ?? { quoteTerms: q.data.quoteTerms ?? '', quoteValidityDays: String(q.data.quoteValidityDays) };
+  return (
+    <Card className="space-y-4 p-5">
+      <div className="w-48">
+        <Field label="Quotes are valid for (days)"><Input type="number" min={1} max={365} value={f.quoteValidityDays} onChange={(e) => setForm({ ...f, quoteValidityDays: e.target.value })} /></Field>
+      </div>
+      <Field label="Default terms & conditions" hint="Filled into every new quote. Salespeople can still change them per quote.">
+        <textarea rows={10} value={f.quoteTerms} onChange={(e) => setForm({ ...f, quoteTerms: e.target.value })}
+          placeholder={'1. 50% advance with order, balance before installation.\n2. Prices include installation.\n3. Warranty as per manufacturer.'}
+          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
+      </Field>
+      <p className="text-sm text-slate-500">Discount limits are set per role, under Settings → Roles. Quote numbers are set under Settings → Document numbering.</p>
+      <ErrorText error={save.error} />
+      <div className="flex justify-end"><Button disabled={!form} loading={save.isPending} onClick={() => save.mutate()}>Save</Button></div>
+    </Card>
   );
 }

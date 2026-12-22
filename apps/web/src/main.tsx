@@ -26,6 +26,13 @@ import SalesDashboardPage from './pages/sales/SalesDashboardPage';
 import ImportPage from './pages/sales/ImportPage';
 import SalesSettingsPage from './pages/sales/SalesSettingsPage';
 import TasksPage from './pages/TasksPage';
+import QuotesPage from './pages/sales/QuotesPage';
+import QuoteEditorPage from './pages/sales/QuoteEditorPage';
+import QuoteDetailPage from './pages/sales/QuoteDetailPage';
+import QuotePrintPage from './pages/sales/QuotePrintPage';
+import ApprovalsPage from './pages/sales/ApprovalsPage';
+import ProductsPage from './pages/sales/ProductsPage';
+import NumberingPage from './pages/settings/NumberingPage';
 import CompaniesPage from './pages/platform/CompaniesPage';
 import CompanyDetailPage from './pages/platform/CompanyDetailPage';
 import PlansPage from './pages/platform/PlansPage';
@@ -56,6 +63,9 @@ createRoot(document.getElementById('root')!).render(
               <Route path="account" element={<div className="max-w-xl"><ProfilePage /></div>} />
             </Route>
 
+            {/* Printable pages: no menu, just the document. */}
+            <Route path="/print/quotes/:id" element={<Gate area="user"><QuotePrintPage /></Gate>} />
+
             <Route path="/" element={<Gate area="user"><AppLayout /></Gate>}>
               <Route index element={<HomePage />} />
               <Route path="m/:module" element={<ModulePage />} />
@@ -64,6 +74,12 @@ createRoot(document.getElementById('root')!).render(
               <Route path="sales/leads/:id" element={<LeadDetailPage />} />
               <Route path="sales/import" element={<ImportPage />} />
               <Route path="sales/settings" element={<SalesSettingsPage />} />
+              <Route path="sales/quotes" element={<QuotesPage />} />
+              <Route path="sales/quotes/new" element={<QuoteEditorPage />} />
+              <Route path="sales/quotes/:id" element={<QuoteDetailPage />} />
+              <Route path="sales/quotes/:id/edit" element={<QuoteEditorPage />} />
+              <Route path="sales/approvals" element={<ApprovalsPage />} />
+              <Route path="sales/products" element={<ProductsPage />} />
               <Route path="tasks" element={<TasksPage />} />
               <Route path="settings" element={<SettingsLayout />}>
                 <Route index element={<Navigate to="profile" replace />} />
@@ -72,6 +88,7 @@ createRoot(document.getElementById('root')!).render(
                 <Route path="plan" element={<PlanUsagePage />} />
                 <Route path="users" element={<UsersPage />} />
                 <Route path="roles" element={<RolesPage />} />
+                <Route path="numbering" element={<NumberingPage />} />
                 <Route path="teams" element={<TeamsPage />} />
                 <Route path="regions" element={<RegionsPage />} />
                 <Route path="activity" element={<AuditPage />} />

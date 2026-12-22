@@ -18,6 +18,7 @@ export default function SettingsLayout() {
         { to: 'teams', label: 'Teams', show: true },
         { to: 'regions', label: 'Regions', show: true },
         { to: 'roles', label: 'Roles & permissions', show: can('roles.manage') },
+        { to: 'numbering', label: 'Document numbering', show: can('company.manage') },
         { to: 'activity', label: 'Activity log', show: can('audit.view') },
       ],
     },

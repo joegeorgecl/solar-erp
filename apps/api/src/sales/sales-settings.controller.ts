@@ -1,11 +1,12 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, MinLength, ValidateIf } from 'class-validator';
+import { ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { dayKey, startOfDay, todayRange } from '../common/dates';
 import { audit, ensureIds } from '../company/helpers';
 import { PrismaService } from '../prisma/prisma.service';
 import { ensureSalesDefaults } from './defaults';
+import { leadFields } from './custom-fields';
 import { leadScope } from './scope';
 
 const COLORS = ['slate', 'blue', 'cyan', 'indigo', 'violet', 'amber', 'green', 'red'];
@@ -36,6 +37,11 @@ class RuleDto {
   @IsOptional() @IsInt() sortOrder?: number;
 }
 
+class QuoteSettingsDto {
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(8000) quoteTerms?: string | null;
+  @IsOptional() @IsInt() @Min(1) @Max(365) quoteValidityDays?: number;
+}
+
 class RangeQuery {
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;
@@ -51,13 +57,33 @@ export class SalesSettingsController {
   meta(@Auth() auth: AuthContext) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await ensureSalesDefaults(tx, auth.companyId); // companies created before Phase 2
-      const [stages, sources, regions, users] = await Promise.all([
+      const [stages, sources, regions, users, fields] = await Promise.all([
         tx.leadStage.findMany({ orderBy: { sortOrder: 'asc' } }),
         tx.leadSource.findMany({ orderBy: { name: 'asc' } }),
         tx.region.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }),
         tx.user.findMany({ where: { status: 'ACTIVE' }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
+        leadFields(tx),
       ]);
-      return { stages, sources, regions, users };
+      return { stages, sources, regions, users, fields: fields.filter((f) => f.active) };
+    });
+  }
+
+  // ── Quote settings ──
+  @Get('quote-settings')
+  quoteSettings(@Auth() auth: AuthContext) {
+    return this.prisma.tenant(auth.companyId, (tx) =>
+      tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { quoteTerms: true, quoteValidityDays: true } }),
+    );
+  }
+
+  /** companies is read-only for the app role, so this write uses the owner connection, scoped to the caller's company. */
+  @Patch('quote-settings')
+  @RequirePermissions('sales.settings')
+  updateQuoteSettings(@Auth() auth: AuthContext, @Body() dto: QuoteSettingsDto) {
+    return this.prisma.admin.company.update({
+      where: { id: auth.companyId },
+      data: { quoteTerms: dto.quoteTerms === undefined ? undefined : dto.quoteTerms?.trim() || null, quoteValidityDays: dto.quoteValidityDays },
+      select: { quoteTerms: true, quoteValidityDays: true },
     });
   }
 

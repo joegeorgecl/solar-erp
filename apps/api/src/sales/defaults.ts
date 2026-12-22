@@ -31,15 +31,6 @@ export async function ensureSalesDefaults(db: Db, companyId: string) {
   }
 }
 
-/** Next running number for this company, e.g. nextNumber(tx, cid, 'lead') → 42. */
-export async function nextNumber(db: Db, companyId: string, key: string) {
-  const c = await db.counter.upsert({
-    where: { companyId_key: { companyId, key } },
-    create: { companyId, key, value: 1 },
-    update: { value: { increment: 1 } },
-  });
-  return c.value;
-}
 
 /** Keep digits and a leading +, so "98470 12345" and "9847012345" match. */
 export function normalizePhone(p: string) {

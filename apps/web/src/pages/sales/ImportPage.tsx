@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CheckCircle2, Download, FileUp, XCircle, AlertTriangle } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, PageHeader, Select, cx, useToast } from '../../components/ui';
 import { post } from '../../lib/api';
+import { useSalesMeta } from '../../lib/sales';
 
 // Columns we understand, and the header names people commonly use for them.
 const FIELDS: { key: string; label: string; aliases: string[]; required?: boolean }[] = [
@@ -59,6 +60,17 @@ export default function ImportPage() {
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [report, setReport] = useState<Report | null>(null);
   const [fileError, setFileError] = useState('');
+  const { data: meta } = useSalesMeta();
+  // The company's own fields can be imported too; their keys start with "custom.".
+  const allFields = [
+    ...FIELDS,
+    ...(meta?.fields ?? []).map((f) => ({
+      key: 'custom.' + f.key,
+      label: f.label + (f.type === 'SELECT' ? ` (${f.options.join('/')})` : f.type === 'CHECKBOX' ? ' (yes/no)' : f.type === 'DATE' ? ' (YYYY-MM-DD)' : ''),
+      aliases: [f.label.toLowerCase(), f.key],
+      required: f.required && f.type !== 'CHECKBOX',
+    })),
+  ];
 
   function load(file: File) {
     setReport(null);
@@ -70,7 +82,7 @@ export default function ImportPage() {
       if (rows.length < 2) { setFileError('The file needs a header row and at least one lead.'); return; }
       const h = rows[0].map((x) => x.trim());
       const m: Record<string, number> = {};
-      for (const f of FIELDS) {
+      for (const f of allFields) {
         const idx = h.findIndex((col) => f.aliases.includes(col.toLowerCase()));
         if (idx >= 0) m[f.key] = idx;
       }
@@ -84,8 +96,14 @@ export default function ImportPage() {
 
   const rows = () =>
     data.map((r) => {
-      const o: Record<string, string> = {};
-      for (const [k, idx] of Object.entries(map)) if (idx >= 0 && r[idx]?.trim()) o[k] = r[idx].trim();
+      const o: Record<string, string | Record<string, string>> = {};
+      const custom: Record<string, string> = {};
+      for (const [k, idx] of Object.entries(map)) {
+        if (!(idx >= 0) || !r[idx]?.trim()) continue;
+        if (k.startsWith('custom.')) custom[k.slice(7)] = r[idx].trim();
+        else o[k] = r[idx].trim();
+      }
+      if (Object.keys(custom).length) o.custom = custom;
       return o;
     });
 
@@ -102,14 +120,14 @@ export default function ImportPage() {
   });
 
   function template() {
-    const csv = FIELDS.map((f) => f.label.replace(/ \(.*\)/, '')).join(',') + '\nRavi Kumar,9876543210,,ravi@example.com,Thrissur,,680001,Website,,HOT,Residential,5 kW rooftop,Called from website,\n';
+    const csv = allFields.map((f) => f.label.replace(/ \(.*\)/, '')).join(',') + '\nRavi Kumar,9876543210,,ravi@example.com,Thrissur,,680001,Website,,HOT,Residential,5 kW rooftop,Called from website,\n';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     a.download = 'leads-template.csv';
     a.click();
   }
 
-  const missing = FIELDS.filter((f) => f.required && !(map[f.key] >= 0));
+  const missing = allFields.filter((f) => f.required && !(map[f.key] >= 0));
   const problems = report?.results.filter((r) => !r.ok || r.warnings.length) ?? [];
 
   return (
@@ -132,7 +150,7 @@ export default function ImportPage() {
           <h2 className="font-semibold">Match your columns</h2>
           <p className="mb-4 text-sm text-slate-500">We matched what we could. Check and fix anything that's wrong.</p>
           <div className="grid gap-3 sm:grid-cols-2">
-            {FIELDS.map((f) => (
+            {allFields.map((f) => (
               <div key={f.key} className="grid grid-cols-[11rem_1fr] items-center gap-2 text-sm">
                 <span className={cx(f.required && 'font-medium')}>{f.label}{f.required && ' *'}</span>
                 <Select value={map[f.key] ?? -1} onChange={(e) => { setReport(null); setMap({ ...map, [f.key]: Number(e.target.value) }); }}>

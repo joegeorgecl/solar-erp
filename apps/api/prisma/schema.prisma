@@ -32,7 +32,7 @@ model Plan {
   maxLeads     Int       @map("max_leads")
   maxProjects  Int       @map("max_projects")
   storageGb    Int       @map("storage_gb")
-  modules      String[]  // module keys switched on, e.g. ["sales","operations"]
+  modules      String[] // module keys switched on, e.g. ["sales","operations"]
   active       Boolean   @default(true)
   sortOrder    Int       @default(0) @map("sort_order")
   createdAt    DateTime  @default(now()) @map("created_at")
@@ -47,24 +47,30 @@ enum CompanyStatus {
 }
 
 model Company {
-  id        String        @id @default(uuid()) @db.Uuid
-  code      String        @unique // short code used in document numbers, e.g. ABC
-  name      String
-  email     String?
-  phone     String?
-  address   String?
-  gstin     String?
-  timezone  String        @default("Asia/Kolkata") // IANA name; decides what "today" means for this company
-  status    CompanyStatus @default(ACTIVE)
-  planId    String        @map("plan_id") @db.Uuid
-  plan      Plan          @relation(fields: [planId], references: [id])
-  createdAt DateTime      @default(now()) @map("created_at")
+  id                String        @id @default(uuid()) @db.Uuid
+  code              String        @unique // short code used in document numbers, e.g. ABC
+  name              String
+  email             String?
+  phone             String?
+  address           String?
+  gstin             String?
+  quoteTerms        String?       @map("quote_terms") // default terms printed on quotes
+  quoteValidityDays Int           @default(15) @map("quote_validity_days")
+  timezone          String        @default("Asia/Kolkata") // IANA name; decides what "today" means for this company
+  status            CompanyStatus @default(ACTIVE)
+  planId            String        @map("plan_id") @db.Uuid
+  plan              Plan          @relation(fields: [planId], references: [id])
+  createdAt         DateTime      @default(now()) @map("created_at")
 
-  users     User[]
-  roles     Role[]
-  teams     Team[]
-  regions   Region[]
-  leads     Lead[]
+  users        User[]
+  customFields CustomField[]
+  products     Product[]
+  quotes       Quote[]
+  approvals    ApprovalRequest[]
+  roles        Role[]
+  teams        Team[]
+  regions      Region[]
+  leads        Lead[]
 
   @@map("companies")
 }
@@ -91,14 +97,18 @@ model User {
   lastLoginAt  DateTime?  @map("last_login_at")
   createdAt    DateTime   @default(now()) @map("created_at")
 
-  roles        UserRole[]
-  teams        TeamMember[]
-  regions      UserRegion[]
-  assignedLeads Lead[]         @relation("LeadAssignee")
-  createdLeads  Lead[]         @relation("LeadCreator")
-  activities    LeadActivity[]
-  tasks         Task[]         @relation("TaskAssignee")
-  createdTasks  Task[]         @relation("TaskCreator")
+  roles             UserRole[]
+  teams             TeamMember[]
+  regions           UserRegion[]
+  assignedLeads     Lead[]            @relation("LeadAssignee")
+  createdLeads      Lead[]            @relation("LeadCreator")
+  activities        LeadActivity[]
+  tasks             Task[]            @relation("TaskAssignee")
+  createdTasks      Task[]            @relation("TaskCreator")
+  createdQuotes     Quote[]           @relation("QuoteCreator")
+  approvedQuotes    Quote[]           @relation("QuoteApprover")
+  approvalRequests  ApprovalRequest[] @relation("ApprovalRequester")
+  approvalDecisions ApprovalRequest[] @relation("ApprovalDecider")
 
   @@index([companyId])
   @@map("users")
@@ -110,8 +120,9 @@ model Role {
   company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
   name        String
   description String?
-  permissions String[]   // permission keys, see src/common/permissions.ts
+  permissions String[] // permission keys, see src/common/permissions.ts
   isSystem    Boolean    @default(false) @map("is_system") // built-in Admin role cannot be deleted
+  maxDiscount Int        @default(0) @map("max_discount") // % a member may give on a quote without approval
   createdAt   DateTime   @default(now()) @map("created_at")
   users       UserRole[]
 
@@ -186,7 +197,7 @@ model AuditLog {
   id        String   @id @default(uuid()) @db.Uuid
   companyId String   @map("company_id") @db.Uuid
   userId    String?  @map("user_id") @db.Uuid
-  action    String   // e.g. user.create
+  action    String // e.g. user.create
   entity    String
   entityId  String?  @map("entity_id")
   data      Json?
@@ -200,7 +211,7 @@ model AuditLog {
 
 enum StageKind {
   OPEN // still being worked
-  WON  // order closed
+  WON // order closed
   LOST // lost / not feasible
 }
 
@@ -271,6 +282,7 @@ model Lead {
   updatedAt      DateTime       @updatedAt @map("updated_at")
   activities     LeadActivity[]
   tasks          Task[]
+  quotes         Quote[]
 
   @@unique([companyId, code])
   @@index([companyId, stageId])
@@ -288,6 +300,7 @@ enum ActivityType {
   STAGE
   ASSIGN
   EDIT
+  QUOTE
 }
 
 model LeadActivity {
@@ -351,10 +364,161 @@ model Task {
 
 /// Per-company running numbers (lead codes, later quotes, invoices…).
 model Counter {
-  companyId String @map("company_id") @db.Uuid
+  companyId String  @map("company_id") @db.Uuid
   key       String
-  value     Int    @default(0)
+  value     Int     @default(0) // last number handed out
+  prefix    String? // e.g. "QT/{FY}/"; null = the built-in default
+  padding   Int     @default(4)
 
   @@id([companyId, key])
   @@map("counters")
+}
+
+// ─────────────── Phase 3: quote-to-order ───────────────
+
+enum CustomFieldType {
+  TEXT
+  NUMBER
+  DATE
+  SELECT
+  CHECKBOX
+}
+
+/// A company-defined extra field. Values live in the record's "custom" JSON, keyed by "key".
+model CustomField {
+  id        String          @id @default(uuid()) @db.Uuid
+  companyId String          @map("company_id") @db.Uuid
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  entity    String          @default("lead")
+  key       String
+  label     String
+  type      CustomFieldType
+  options   String[] // choices for SELECT
+  required  Boolean         @default(false)
+  sortOrder Int             @default(0) @map("sort_order")
+  active    Boolean         @default(true)
+  createdAt DateTime        @default(now()) @map("created_at")
+
+  @@unique([companyId, entity, key])
+  @@map("custom_fields")
+}
+
+/// Price book entry.
+model Product {
+  id          String      @id @default(uuid()) @db.Uuid
+  companyId   String      @map("company_id") @db.Uuid
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  sku         String?
+  category    String?
+  description String?
+  unit        String      @default("Nos")
+  price       Decimal     @db.Decimal(14, 2)
+  taxRate     Decimal     @default(18) @map("tax_rate") @db.Decimal(5, 2)
+  hsn         String? // HSN/SAC code for GST
+  active      Boolean     @default(true)
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+  quoteItems  QuoteItem[]
+
+  @@unique([companyId, sku])
+  @@index([companyId, name])
+  @@map("products")
+}
+
+enum QuoteStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  SENT
+  ACCEPTED
+  DECLINED
+}
+
+model Quote {
+  id               String            @id @default(uuid()) @db.Uuid
+  companyId        String            @map("company_id") @db.Uuid
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  number           String
+  leadId           String            @map("lead_id") @db.Uuid
+  lead             Lead              @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  title            String?
+  status           QuoteStatus       @default(DRAFT)
+  validUntil       DateTime?         @map("valid_until")
+  discountPct      Decimal           @default(0) @map("discount_pct") @db.Decimal(5, 2)
+  subtotal         Decimal           @default(0) @db.Decimal(14, 2)
+  discountAmount   Decimal           @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  taxTotal         Decimal           @default(0) @map("tax_total") @db.Decimal(14, 2)
+  total            Decimal           @default(0) @db.Decimal(14, 2)
+  approvalRequired Boolean           @default(false) @map("approval_required") // discount above the creator's limit
+  notes            String?
+  terms            String?
+  createdById      String            @map("created_by_id") @db.Uuid
+  createdBy        User              @relation("QuoteCreator", fields: [createdById], references: [id])
+  approvedById     String?           @map("approved_by_id") @db.Uuid
+  approvedBy       User?             @relation("QuoteApprover", fields: [approvedById], references: [id])
+  approvedAt       DateTime?         @map("approved_at")
+  sentAt           DateTime?         @map("sent_at")
+  decidedAt        DateTime?         @map("decided_at") // customer accepted or declined
+  declineReason    String?           @map("decline_reason")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  updatedAt        DateTime          @updatedAt @map("updated_at")
+  items            QuoteItem[]
+  approvals        ApprovalRequest[]
+
+  @@unique([companyId, number])
+  @@index([companyId, leadId])
+  @@index([companyId, status])
+  @@map("quotes")
+}
+
+model QuoteItem {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  quoteId     String   @map("quote_id") @db.Uuid
+  quote       Quote    @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  productId   String?  @map("product_id") @db.Uuid
+  product     Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+  name        String
+  description String?
+  hsn         String?
+  qty         Decimal  @db.Decimal(12, 3)
+  unit        String   @default("Nos")
+  unitPrice   Decimal  @map("unit_price") @db.Decimal(14, 2)
+  taxRate     Decimal  @map("tax_rate") @db.Decimal(5, 2)
+  sortOrder   Int      @default(0) @map("sort_order")
+
+  @@index([quoteId])
+  @@map("quote_items")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Something that needs a yes from someone with authority. Today: a quote discount above the limit.
+model ApprovalRequest {
+  id            String         @id @default(uuid()) @db.Uuid
+  companyId     String         @map("company_id") @db.Uuid
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  type          String // QUOTE_DISCOUNT
+  quoteId       String?        @map("quote_id") @db.Uuid
+  quote         Quote?         @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  status        ApprovalStatus @default(PENDING)
+  note          String? // from the person asking
+  data          Json           @default("{}") // e.g. { discountPct, limit, total }
+  requestedById String         @map("requested_by_id") @db.Uuid
+  requestedBy   User           @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  decidedById   String?        @map("decided_by_id") @db.Uuid
+  decidedBy     User?          @relation("ApprovalDecider", fields: [decidedById], references: [id])
+  decidedAt     DateTime?      @map("decided_at")
+  decisionNote  String?        @map("decision_note")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  @@index([companyId, status])
+  @@map("approval_requests")
 }

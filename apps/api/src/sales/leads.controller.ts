@@ -2,13 +2,16 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Forbi
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
+  ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { todayRange } from '../common/dates';
+import { plain } from '../common/decimal';
+import { nextCode } from '../common/numbering';
+import { checkCustom, cleanCustom, leadFields } from './custom-fields';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { ensureIds } from '../company/helpers';
-import { nextNumber, normalizePhone } from './defaults';
+import { normalizePhone } from './defaults';
 import { leadScope } from './scope';
 
 const INTENTS = ['HOT', 'WARM', 'COLD'] as const;
@@ -27,6 +30,8 @@ class LeadFields {
   @IsOptional() @nullable() @IsString() requirement?: string | null;
   @IsOptional() @nullable() @IsInt() @Min(0) estimatedValue?: number | null;
   @IsOptional() @nullable() @IsDateString() nextFollowUpAt?: string | null;
+  /** Company-defined fields, keyed by field key. */
+  @IsOptional() @IsObject() custom?: Record<string, unknown>;
 }
 
 class UpdateLeadDto extends LeadFields {
@@ -82,6 +87,7 @@ class ImportRow {
   @IsOptional() @IsString() requirement?: string;
   @IsOptional() @IsString() remark?: string;
   @IsOptional() @IsString() assignTo?: string; // user email
+  @IsOptional() @IsObject() custom?: Record<string, string>; // custom field key → value
 }
 
 class ImportDto {
@@ -158,7 +164,8 @@ export class LeadsController {
       const lead = await this.findVisible(tx, auth, id, {
         ...leadInclude,
         activities: { orderBy: { createdAt: 'desc' }, take: 200, include: { user: { select: { id: true, name: true } } } },
-        tasks: { orderBy: [{ status: 'asc' }, { dueAt: 'asc' }], include: { assignedTo: { select: { id: true, name: true } } } },
+        tasks: { orderBy: [{ status: 'asc' }, { dueAt: 'asc' }], include: { assignedTo: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } } } },
+        quotes: { orderBy: { createdAt: 'desc' }, select: { id: true, number: true, title: true, status: true, total: true, createdAt: true } },
       });
       // Other leads with the same phone, so duplicates are easy to spot.
       const duplicates = await tx.lead.findMany({
@@ -166,7 +173,7 @@ export class LeadsController {
         select: { id: true, code: true, name: true, stage: { select: { name: true } }, createdAt: true },
         take: 10,
       });
-      return { ...lead, duplicates };
+      return plain({ ...lead, duplicates });
     });
   }
 
@@ -181,21 +188,24 @@ export class LeadsController {
         if (existing) throw new ConflictException({ statusCode: 409, message: `A lead with this phone already exists: ${existing.code} ${existing.name}`, duplicate: existing });
       }
       await this.checkRefs(tx, dto);
+      const custom = cleanCustom(await leadFields(tx), dto.custom, true);
 
       let assignedToId = dto.assignedToId;
       if (assignedToId === undefined) assignedToId = await this.autoAssign(tx, dto.sourceId ?? null, dto.regionId ?? null);
-      if (assignedToId && assignedToId !== auth.id && !auth.permissions.has('leads.assign')) {
+      // Choosing someone else needs leads.assign. Automatic rules may hand it to anyone; the creator still sees leads they made.
+      if (dto.assignedToId && dto.assignedToId !== auth.id && !auth.permissions.has('leads.assign')) {
         throw new ForbiddenException('You can only create leads for yourself');
       }
       // Someone who can only see their own leads keeps the lead they just made.
       if (assignedToId === null && !auth.permissions.has('leads.assign')) assignedToId = auth.id;
 
       const stageId = dto.stageId ?? (await this.defaultStage(tx));
-      const code = `LD-${String(await nextNumber(tx, auth.companyId, 'lead')).padStart(4, '0')}`;
-      const { allowDuplicate: _a, remark, stageId: _s, assignedToId: _as, ...fields } = dto;
+      const code = await nextCode(tx, auth.companyId, 'lead', auth.timezone);
+      const { allowDuplicate: _a, remark, stageId: _s, assignedToId: _as, custom: _c, ...fields } = dto;
       const lead = await tx.lead.create({
         data: {
           ...this.clean(fields),
+          custom: custom as Prisma.InputJsonObject,
           name: dto.name.trim(),
           phone,
           companyId: auth.companyId,
@@ -222,10 +232,16 @@ export class LeadsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const before = await this.findVisible(tx, auth, id);
       await this.checkRefs(tx, dto);
-      const data = this.clean(dto);
+      const { custom, ...rest } = dto;
+      const data = this.clean(rest);
       if (dto.phone) data.phone = normalizePhone(dto.phone);
+      if (custom !== undefined) {
+        // Only the fields sent are changed; the rest keep their values.
+        data.custom = { ...(before.custom as object), ...cleanCustom(await leadFields(tx), custom, false) };
+      }
       const lead = await tx.lead.update({ where: { id }, data, include: leadInclude });
-      const changed = Object.keys(data).filter((k) => String((before as any)[k] ?? '') !== String((data as any)[k] ?? ''));
+      const same = (a: unknown, b: unknown) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
+      const changed = Object.keys(data).filter((k) => !same((before as any)[k], (data as any)[k]));
       if (changed.length) await this.log(tx, auth, id, 'EDIT', { data: { fields: changed } });
       return lead;
     });
@@ -327,11 +343,12 @@ export class LeadsController {
   @RequirePermissions('leads.import')
   import(@Auth() auth: AuthContext, @Body() dto: ImportDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
-      const [sources, regions, users, existing] = await Promise.all([
+      const [sources, regions, users, existing, defs] = await Promise.all([
         tx.leadSource.findMany(),
         tx.region.findMany(),
         tx.user.findMany({ where: { status: 'ACTIVE' }, select: { id: true, email: true } }),
         tx.lead.findMany({ select: { phone: true } }),
+        leadFields(tx),
       ]);
       const byName = <T extends { name: string }>(list: T[], v?: string) => (v ? list.find((x) => x.name.toLowerCase() === v.trim().toLowerCase()) : undefined);
       const seen = new Set(existing.map((l) => l.phone));
@@ -358,7 +375,9 @@ export class LeadsController {
           (dto.skipDuplicates ? warnings : errors).push(seen.has(phone) ? 'A lead with this phone already exists' : 'Same phone appears earlier in the file');
         }
         if (phone) inFile.add(phone);
-        return { row: i + 1, ok: !errors.length, duplicate, errors, warnings, data: { r, phone, source, region, user, intent } };
+        const custom = checkCustom(defs, r.custom, true);
+        errors.push(...custom.errors);
+        return { row: i + 1, ok: !errors.length, duplicate, errors, warnings, data: { r, phone, source, region, user, intent, custom: custom.values } };
       });
 
       const good = results.filter((x) => x.ok && !(x.duplicate && dto.skipDuplicates));
@@ -372,8 +391,8 @@ export class LeadsController {
       }
       const stageId = await this.defaultStage(tx);
       for (const g of good) {
-        const { r, phone, source, region, user, intent } = g.data;
-        const code = `LD-${String(await nextNumber(tx, auth.companyId, 'lead')).padStart(4, '0')}`;
+        const { r, phone, source, region, user, intent, custom } = g.data;
+        const code = await nextCode(tx, auth.companyId, 'lead', auth.timezone);
         const assignedToId = user?.id ?? (await this.autoAssign(tx, source?.id ?? null, region?.id ?? null)) ?? (auth.permissions.has('leads.assign') ? null : auth.id);
         const lead = await tx.lead.create({
           data: {
@@ -396,6 +415,7 @@ export class LeadsController {
             createdById: auth.id,
             latestRemark: r.remark?.trim() || null,
             lastActivityAt: new Date(),
+            custom: custom as Prisma.InputJsonObject,
           },
         });
         await this.log(tx, auth, lead.id, 'CREATED', { remark: r.remark, data: { imported: true } });

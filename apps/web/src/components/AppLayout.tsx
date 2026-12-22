@@ -26,6 +26,18 @@ export const moduleHome = (key: string) => (key === 'sales' ? '/sales' : `/m/${k
 const subCls = ({ isActive }: { isActive: boolean }) =>
   cx('block rounded-md py-1.5 pl-10 pr-3 text-sm', isActive ? 'text-white' : 'text-slate-400 hover:text-white');
 
+/** Approval requests waiting for this person, for the menu badge. Polls every minute. */
+function usePendingApprovals() {
+  const can = useCan();
+  const { data } = useQuery({
+    queryKey: ['approvals-count'],
+    queryFn: () => get<{ pending: number }>('/sales/approvals/count'),
+    enabled: can('quotes.approve'),
+    refetchInterval: 60_000,
+  });
+  return data?.pending ?? 0;
+}
+
 export function useUsage() {
   return useQuery({ queryKey: ['usage'], queryFn: () => get<Usage>('/company/usage') });
 }
@@ -40,6 +52,7 @@ export default function AppLayout() {
   const [open, setOpen] = useState(false);
   const loc = useLocation();
   const can = useCan();
+  const pending = usePendingApprovals();
 
   const enabled = usage?.modules.filter((m) => m.enabled) ?? [];
   const nearlyFull = usage?.items.filter((i) => i.limit > 0 && i.used / i.limit >= 0.9) ?? [];
@@ -68,6 +81,9 @@ export default function AppLayout() {
                 <div className="mt-1 space-y-0.5">
                   <NavLink to="/sales" end className={subCls}>Dashboard</NavLink>
                   <NavLink to="/sales/leads" className={subCls}>Leads</NavLink>
+                  <NavLink to="/sales/quotes" className={subCls}>Quotes</NavLink>
+                  {can('quotes.create', 'quotes.approve') && <NavLink to="/sales/approvals" className={subCls}>Approvals{pending > 0 && <span className="ml-2 rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold text-slate-900">{pending}</span>}</NavLink>}
+                  <NavLink to="/sales/products" className={subCls}>Price book</NavLink>
                   {can('leads.import') && <NavLink to="/sales/import" className={subCls}>Import</NavLink>}
                   {can('sales.settings') && <NavLink to="/sales/settings" className={subCls}>Sales settings</NavLink>}
                 </div>

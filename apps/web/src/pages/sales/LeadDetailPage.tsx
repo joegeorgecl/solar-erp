@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowLeft, ArrowRightLeft, CheckCircle2, Circle, FilePenLine, Mail, MapPin, MessageCircle, PencilLine, Phone, PhoneCall, Plus, StickyNote, Trash2, UserRound, Footprints, Sparkles,
+  AlertTriangle, ArrowLeft, FileText, ArrowRightLeft, CheckCircle2, Circle, FilePenLine, Mail, MapPin, MessageCircle, PencilLine, Phone, PhoneCall, Plus, StickyNote, Trash2, UserRound, Footprints, Sparkles,
 } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, Select, Spinner, cx, fmtDate, inr, useToast } from '../../components/ui';
 import { del, get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
-import { CALL_OUTCOMES, followUpLabel, fromLocalInput, stageColor, telLink, toLocalInput, useSalesMeta, waLink, type Activity, type Intent, type LeadDetail, type Task } from '../../lib/sales';
+import { CALL_OUTCOMES, followUpLabel, fromLocalInput, showCustom, stageColor, telLink, toLocalInput, useSalesMeta, waLink, type Activity, type Intent, type LeadDetail, type Task } from '../../lib/sales';
+import { STATUS, money } from '../../lib/quotes';
 import LeadForm from './LeadForm';
 import { IntentBadge, StageBadge } from './LeadsPage';
 
@@ -122,6 +123,7 @@ export default function LeadDetailPage() {
               <Row icon={MapPin} label="Location">{[l.address, l.city, l.pincode].filter(Boolean).join(', ') || '—'}{l.region && <span className="text-slate-500"> · {l.region.name}</span>}</Row>
               <Row icon={Sparkles} label="Requirement">{l.requirement || '—'}</Row>
               <Grid items={[['Source', l.source?.name], ['Segment', l.segment], ['Est. value', l.estimatedValue != null ? inr(l.estimatedValue) : null], ['Last activity', l.lastActivityAt ? fmtDate(l.lastActivityAt) : null]]} />
+              {meta.fields.length > 0 && <Grid items={meta.fields.map((f) => [f.label, showCustom(f, l.custom?.[f.key])])} />}
               {l.lostReason && <Row icon={AlertTriangle} label="Lost reason">{l.lostReason}</Row>}
             </dl>
           </Card>
@@ -145,6 +147,7 @@ export default function LeadDetailPage() {
             </div>
           </Card>
 
+          <QuotesCard lead={l} />
           <TasksCard lead={l} onChange={refresh} />
         </div>
 
@@ -274,13 +277,15 @@ const ACT: Record<Activity['type'], { icon: typeof Phone; color: string; label: 
   STAGE: { icon: ArrowRightLeft, color: 'bg-violet-50 text-violet-700', label: 'Stage changed' },
   ASSIGN: { icon: UserRound, color: 'bg-indigo-50 text-indigo-700', label: 'Assigned' },
   EDIT: { icon: FilePenLine, color: 'bg-slate-100 text-slate-600', label: 'Details edited' },
+  QUOTE: { icon: FileText, color: 'bg-indigo-50 text-indigo-700', label: 'Quote' },
 };
 
 function describe(a: Activity) {
   const d = a.data ?? {};
   if (a.type === 'STAGE') return <>Moved from <b>{d.from}</b> to <b>{d.to}</b>{d.lostReason && <> · reason: {d.lostReason}</>}</>;
   if (a.type === 'ASSIGN') return <>Assigned to <b>{d.to}</b>{d.auto && ' automatically'}{d.bulk && ' (bulk)'}</>;
-  if (a.type === 'EDIT') return <>Changed {(d.fields ?? []).join(', ')}</>;
+  if (a.type === 'EDIT') return <>Changed {(d.fields ?? []).map((f: string) => (f === 'custom' ? 'more details' : f)).join(', ')}</>;
+  if (a.type === 'QUOTE') return d.quoteId && d.event !== 'deleted' ? <Link to={`/sales/quotes/${d.quoteId}`} className="hover:underline">{a.remark}</Link> : a.remark;
   if (a.type === 'CREATED') return d.imported ? 'Imported from a file' : 'Lead created';
   return ACT[a.type].label + (a.outcome ? `: ${a.outcome}` : '');
 }
@@ -299,12 +304,35 @@ function Timeline({ items }: { items: Activity[] }) {
                 <span className="text-slate-800">{describe(a)}</span>
                 <span className="text-xs text-slate-400">{fmtDate(a.createdAt)}{a.user && ` · ${a.user.name}`}</span>
               </div>
-              {a.remark && <p className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">{a.remark}</p>}
+              {a.remark && a.type !== 'QUOTE' && <p className="mt-1 whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">{a.remark}</p>}
             </div>
           </li>
         );
       })}
     </ol>
+  );
+}
+
+function QuotesCard({ lead }: { lead: LeadDetail }) {
+  const can = useCan();
+  return (
+    <Card className="p-5">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="font-semibold">Quotes</h2>
+        {can('quotes.create') && <Link to={`/sales/quotes/new?leadId=${lead.id}`}><Button variant="ghost"><Plus className="size-4" /> New</Button></Link>}
+      </div>
+      {!lead.quotes.length && <p className="text-sm text-slate-500">No quotes yet.</p>}
+      <ul className="space-y-2">
+        {lead.quotes.map((q) => (
+          <li key={q.id}>
+            <Link to={`/sales/quotes/${q.id}`} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
+              <span><span className="font-mono text-xs font-medium">{q.number}</span> <Badge color={STATUS[q.status].color}>{STATUS[q.status].label}</Badge></span>
+              <span className="tabular-nums text-slate-700">{money(q.total)}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }
 

@@ -42,19 +42,24 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'leads.delete', label: 'Delete leads', group: 'Sales', module: 'sales' },
   { key: 'sales.dashboard', label: 'View sales dashboard', group: 'Sales', module: 'sales' },
   { key: 'sales.settings', label: 'Manage sources, stages and assignment rules', group: 'Sales', module: 'sales' },
+  // Quote-to-order (Phase 3)
+  { key: 'quotes.create', label: 'Create and send quotes', group: 'Sales', module: 'sales' },
+  { key: 'quotes.approve', label: 'Approve discounts (no discount limit)', group: 'Sales', module: 'sales' },
+  { key: 'products.manage', label: 'Manage the price book', group: 'Sales', module: 'sales' },
   { key: 'tasks.assign', label: 'Give tasks to other people', group: 'Organisation' },
 ];
 
 export const ALL_PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
 
 // Roles every new company starts with. Admin is a system role and always has every permission.
-export const DEFAULT_ROLES: { name: string; description: string; permissions: string[]; isSystem?: boolean }[] = [
+export const DEFAULT_ROLES: { name: string; description: string; permissions: string[]; isSystem?: boolean; maxDiscount?: number }[] = [
   { name: 'Admin', description: 'Full access to everything', permissions: ALL_PERMISSION_KEYS, isSystem: true },
   {
     name: 'Manager',
     description: 'Sees the whole team and assigns work',
-    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign'],
+    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve'],
+    maxDiscount: 10,
   },
-  { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },
+  { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit', 'quotes.create'], maxDiscount: 5 },
   { name: 'Telecaller', description: 'Calls and qualifies assigned leads', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },
 ];

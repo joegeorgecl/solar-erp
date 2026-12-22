@@ -22,7 +22,7 @@ export async function provisionCompany(db: PrismaClient, input: NewCompany) {
     const roles = await Promise.all(
       DEFAULT_ROLES.map((r) =>
         tx.role.create({
-          data: { companyId: c.id, name: r.name, description: r.description, permissions: r.permissions, isSystem: !!r.isSystem },
+          data: { companyId: c.id, name: r.name, description: r.description, permissions: r.permissions, isSystem: !!r.isSystem, maxDiscount: r.maxDiscount ?? 0 },
         }),
       ),
     );

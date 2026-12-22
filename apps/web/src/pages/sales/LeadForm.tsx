@@ -5,6 +5,7 @@ import { Button, ErrorText, Field, Input, Modal, Select, cx } from '../../compon
 import { ApiError, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
 import { fromLocalInput, toLocalInput, useSalesMeta, type Intent, type Lead } from '../../lib/sales';
+import CustomFieldInput, { toFormValue } from './CustomFieldInput';
 
 type Form = {
   name: string; phone: string; altPhone: string; email: string; sourceId: string; intent: Intent; segment: string; requirement: string;
@@ -25,6 +26,8 @@ export default function LeadForm({ lead, onClose, onSaved }: { lead?: Lead; onCl
   const { data: meta } = useSalesMeta();
   const [form, setForm] = useState<Form>(() => fromLead(lead));
   const [duplicate, setDuplicate] = useState<{ code: string; name: string } | null>(null);
+  const [custom, setCustom] = useState<Record<string, string | boolean>>(() => Object.fromEntries(Object.entries(lead?.custom ?? {}).map(([k, v]) => [k, toFormValue(v)])));
+  const fields = meta?.fields ?? [];
   const editing = !!lead;
   const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setForm({ ...form, [k]: e.target.value });
 
@@ -36,6 +39,12 @@ export default function LeadForm({ lead, onClose, onSaved }: { lead?: Lead; onCl
         segment: opt(form.segment), requirement: opt(form.requirement), estimatedValue: form.estimatedValue ? Number(form.estimatedValue) : null,
         city: opt(form.city), address: opt(form.address), pincode: opt(form.pincode), regionId: form.regionId || null, nextFollowUpAt: fromLocalInput(form.nextFollowUpAt),
       };
+      if (fields.length) {
+        body.custom = Object.fromEntries(fields.map((f) => {
+          const v = custom[f.key];
+          return [f.key, f.type === 'CHECKBOX' ? v === true : typeof v === 'string' && v.trim() ? v.trim() : null];
+        }));
+      }
       if (editing) return patch<Lead>(`/sales/leads/${lead!.id}`, body);
       if (form.assignedToId !== 'auto') body.assignedToId = form.assignedToId === 'none' ? null : form.assignedToId;
       if (form.remark.trim()) body.remark = form.remark.trim();
@@ -120,6 +129,12 @@ export default function LeadForm({ lead, onClose, onSaved }: { lead?: Lead; onCl
         <Field label="Address"><Input value={form.address} onChange={set('address')} /></Field>
         <Field label="PIN code"><Input value={form.pincode} onChange={set('pincode')} /></Field>
       </Section>
+
+      {fields.length > 0 && (
+        <Section title="More details">
+          {fields.map((f) => <CustomFieldInput key={f.id} field={f} value={custom[f.key]} onChange={(v) => setCustom({ ...custom, [f.key]: v })} />)}
+        </Section>
+      )}
 
       <Section title={editing ? 'Follow-up' : 'Assignment & follow-up'}>
         {!editing && (

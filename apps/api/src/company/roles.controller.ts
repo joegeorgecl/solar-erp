@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
-import { IsArray, IsIn, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import { Auth, AuthContext, RequirePermissions } from '../common/auth';
 import { ALL_PERMISSION_KEYS, PERMISSIONS } from '../common/permissions';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,6 +9,7 @@ class RoleDto {
   @IsString() name: string;
   @IsOptional() @IsString() description?: string;
   @IsArray() @IsIn(ALL_PERMISSION_KEYS, { each: true }) permissions: string[];
+  @IsOptional() @IsInt() @Min(0) @Max(100) maxDiscount?: number;
 }
 
 @Controller('roles')
@@ -34,7 +35,7 @@ export class RolesController {
   @RequirePermissions('roles.manage')
   create(@Auth() auth: AuthContext, @Body() dto: RoleDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
-      const r = await tx.role.create({ data: { companyId: auth.companyId, name: dto.name.trim(), description: dto.description, permissions: dto.permissions } });
+      const r = await tx.role.create({ data: { companyId: auth.companyId, name: dto.name.trim(), description: dto.description, permissions: dto.permissions, maxDiscount: dto.maxDiscount ?? 0 } });
       await audit(tx, auth, 'role.create', 'role', r.id, { name: r.name });
       return r;
     });
@@ -47,7 +48,7 @@ export class RolesController {
       const role = await tx.role.findUniqueOrThrow({ where: { id } });
       // The Admin role always keeps every permission, so nobody can lock the company out.
       const permissions = role.isSystem ? ALL_PERMISSION_KEYS : dto.permissions;
-      const r = await tx.role.update({ where: { id }, data: { name: role.isSystem ? role.name : dto.name.trim(), description: dto.description, permissions } });
+      const r = await tx.role.update({ where: { id }, data: { name: role.isSystem ? role.name : dto.name.trim(), description: dto.description, permissions, maxDiscount: dto.maxDiscount } });
       await audit(tx, auth, 'role.update', 'role', id, { permissions });
       return r;
     });

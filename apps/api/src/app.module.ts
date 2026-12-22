@@ -12,13 +12,17 @@ import { PrismaModule } from './prisma/prisma.service';
 import { LeadsController } from './sales/leads.controller';
 import { SalesSettingsController } from './sales/sales-settings.controller';
 import { TasksController } from './company/tasks.controller';
+import { NumberingController } from './company/numbering.controller';
+import { CustomFieldsController } from './sales/custom-fields';
+import { ProductsController } from './sales/products.controller';
+import { ApprovalsController, QuotesController } from './sales/quotes.controller';
 
 @Module({
   imports: [
     PrismaModule,
     JwtModule.register({ global: true, secret: process.env.JWT_SECRET }),
   ],
-  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController],
+  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, QuotesController, ApprovalsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }], // every route needs login unless marked @Public()
 })
 export class AppModule {}

@@ -5,7 +5,7 @@ import { Badge, Button, Card, CheckList, ErrorText, Field, Input, Modal, PageHea
 import { del, get, patch, post } from '../../lib/api';
 import type { Permission, Role } from '../../lib/types';
 
-type Form = { name: string; description: string; permissions: string[] };
+type Form = { name: string; description: string; permissions: string[]; maxDiscount: number };
 
 export default function RolesPage() {
   const qc = useQueryClient();
@@ -13,7 +13,7 @@ export default function RolesPage() {
   const roles = useQuery({ queryKey: ['roles'], queryFn: () => get<Role[]>('/roles') });
   const catalog = useQuery({ queryKey: ['permissions'], queryFn: () => get<Permission[]>('/roles/permissions') });
   const [editing, setEditing] = useState<Role | 'new' | null>(null);
-  const [form, setForm] = useState<Form>({ name: '', description: '', permissions: [] });
+  const [form, setForm] = useState<Form>({ name: '', description: '', permissions: [], maxDiscount: 0 });
 
   const save = useMutation({
     mutationFn: () => (editing === 'new' ? post('/roles', form) : patch(`/roles/${(editing as Role).id}`, form)),
@@ -28,7 +28,7 @@ export default function RolesPage() {
   function open(r: Role | 'new') {
     save.reset();
     setEditing(r);
-    setForm(r === 'new' ? { name: '', description: '', permissions: [] } : { name: r.name, description: r.description ?? '', permissions: r.permissions });
+    setForm(r === 'new' ? { name: '', description: '', permissions: [], maxDiscount: 0 } : { name: r.name, description: r.description ?? '', permissions: r.permissions, maxDiscount: r.maxDiscount });
   }
 
   if (roles.isLoading || catalog.isLoading) return <Spinner />;
@@ -55,6 +55,9 @@ export default function RolesPage() {
             <div className="mt-3 flex flex-wrap gap-1">
               {r.isSystem ? <Badge>All permissions</Badge> : r.permissions.filter((k) => label.has(k)).slice(0, 6).map((k) => <Badge key={k}>{label.get(k)}</Badge>)}
               {!r.isSystem && r.permissions.filter((k) => label.has(k)).length > 6 && <Badge>+{r.permissions.filter((k) => label.has(k)).length - 6} more</Badge>}
+              {!r.isSystem && r.permissions.includes('quotes.create') && (
+                <Badge color="amber">{r.permissions.includes('quotes.approve') ? 'Any discount' : `Discount up to ${r.maxDiscount}%`}</Badge>
+              )}
             </div>
             <div className="mt-4 flex gap-2">
               <Button variant="secondary" onClick={() => open(r)}>{r.isSystem ? 'View' : 'Edit'}</Button>
@@ -75,6 +78,11 @@ export default function RolesPage() {
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Role name"><Input disabled={isSystem} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Description"><Input disabled={isSystem} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+          {!isSystem && (
+            <Field label="Highest discount on a quote (%)" hint="Above this, the quote needs approval from someone who can approve discounts.">
+              <div className="w-32"><Input type="number" min={0} max={100} value={form.maxDiscount} onChange={(e) => setForm({ ...form, maxDiscount: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))) })} /></div>
+            </Field>
+          )}
         </div>
         {!isSystem && groups.map((g) => {
           const opts = catalog.data!.filter((p) => p.group === g);

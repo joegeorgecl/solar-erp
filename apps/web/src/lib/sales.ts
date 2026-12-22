@@ -14,6 +14,27 @@ export interface Stage {
   sortOrder: number;
 }
 
+export interface CustomFieldDef {
+  id: string;
+  key: string;
+  label: string;
+  type: 'TEXT' | 'NUMBER' | 'DATE' | 'SELECT' | 'CHECKBOX';
+  options: string[];
+  required: boolean;
+  active: boolean;
+  sortOrder: number;
+}
+export type CustomValues = Record<string, string | number | boolean | null>;
+
+/** How a saved custom value reads on screen. */
+export function showCustom(f: CustomFieldDef, v: unknown) {
+  if (v === undefined || v === null || v === '') return '—';
+  if (f.type === 'CHECKBOX') return v ? 'Yes' : 'No';
+  if (f.type === 'DATE') return new Date(String(v) + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (f.type === 'NUMBER') return Number(v).toLocaleString('en-IN');
+  return String(v);
+}
+
 export interface Source {
   id: string;
   name: string;
@@ -50,11 +71,12 @@ export interface Lead {
   region: Ref | null;
   assignedTo: Ref | null;
   createdBy: Ref | null;
+  custom: CustomValues;
 }
 
 export interface Activity {
   id: string;
-  type: 'CREATED' | 'NOTE' | 'CALL' | 'VISIT' | 'STAGE' | 'ASSIGN' | 'EDIT';
+  type: 'CREATED' | 'NOTE' | 'CALL' | 'VISIT' | 'STAGE' | 'ASSIGN' | 'EDIT' | 'QUOTE';
   outcome: string | null;
   remark: string | null;
   data: any;
@@ -79,6 +101,7 @@ export interface LeadDetail extends Lead {
   activities: Activity[];
   tasks: Task[];
   duplicates: { id: string; code: string; name: string; stage: { name: string }; createdAt: string }[];
+  quotes: { id: string; number: string; title: string | null; status: import('./quotes').QuoteStatus; total: number; createdAt: string }[];
 }
 
 export interface LeadList {
@@ -96,6 +119,7 @@ export interface SalesMeta {
   sources: Source[];
   regions: Ref[];
   users: Ref[];
+  fields: CustomFieldDef[];
 }
 
 export function useSalesMeta() {
