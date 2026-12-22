@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { Quote } from '@prisma/client';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
@@ -8,6 +8,7 @@ import { ownsKey } from '../common/files.controller';
 import { notify, usersWithPermission } from '../common/notify';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { leadScope } from './scope';
+import { createProject } from '../ops/workflow';
 
 class DocDto {
   @IsString() @MinLength(1) @MaxLength(120) name: string;
@@ -31,7 +32,7 @@ const inr = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDi
  * Moves a lead to the first "won" stage and records what was sold (value and kW from the quote).
  * Used by Close order, by an approved closure and by "accept quote and mark won".
  */
-export async function winLead(tx: Tx, companyId: string, actorId: string, leadId: string, quote: Pick<Quote, 'total' | 'capacityKw'> | null) {
+export async function winLead(tx: Tx, companyId: string, actorId: string, leadId: string, quote: Pick<Quote, 'id' | 'total' | 'capacityKw'> | null) {
   const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId }, include: { stage: true } });
   const won = await tx.leadStage.findFirst({ where: { kind: 'WON' }, orderBy: { sortOrder: 'asc' } });
   if (!won) throw new BadRequestException('There is no "won" stage. Add one in Sales settings.');
@@ -44,6 +45,35 @@ export async function winLead(tx: Tx, companyId: string, actorId: string, leadId
   });
   if (lead.stageId !== won.id) {
     await tx.leadActivity.create({ data: { companyId, leadId, userId: actorId, type: 'STAGE', data: { from: lead.stage.name, to: won.name } } });
+  }
+  await handOver(tx, companyId, actorId, leadId, quote?.id ?? null);
+}
+
+/**
+ * The handoff to Operations: when the plan includes it, a won order becomes a project made from the default workflow.
+ * If the plan's project limit is reached the order still counts as won; project managers are told.
+ */
+export async function handOver(tx: Tx, companyId: string, actorId: string, leadId: string, quoteId: string | null) {
+  const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, include: { plan: true } });
+  if (!company.plan.modules.includes('operations')) return;
+  if (await tx.project.findUnique({ where: { leadId } })) return;
+  const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId } });
+  const items = { items: { include: { product: { select: { systemType: true } } } } } as const;
+  const quote = quoteId
+    ? await tx.quote.findUnique({ where: { id: quoteId }, include: items })
+    : await tx.quote.findFirst({ where: { leadId, status: 'ACCEPTED' }, orderBy: { decidedAt: 'desc' }, include: items });
+  const managers = await usersWithPermission(tx, 'projects.manage');
+  try {
+    const p = await createProject(tx, { companyId, actorId, tz: company.timezone }, {
+      leadId, quoteId: quote?.id ?? null, name: lead.name, phone: lead.phone, email: lead.email, address: lead.address, city: lead.city, pincode: lead.pincode, regionId: lead.regionId,
+      siteLat: lead.siteLat, siteLng: lead.siteLng, segment: lead.segment, capacityKw: quote?.capacityKw?.toNumber() ?? lead.wonKw?.toNumber() ?? null,
+      systemType: quote?.items.find((i) => i.product?.systemType)?.product?.systemType ?? null,
+      value: quote?.total.toNumber() ?? lead.estimatedValue ?? 0,
+    });
+    await notify(tx, companyId, actorId, managers, { kind: 'project_new', title: `Order won: project ${p.code} created`, body: `${lead.name}${lead.city ? `, ${lead.city}` : ''}. Give it a project manager.`, link: `/ops/projects/${p.id}` });
+  } catch (e) {
+    if (!(e instanceof ForbiddenException)) throw e;
+    await notify(tx, companyId, null, managers, { kind: 'project_new', title: `No project made for ${lead.code} ${lead.name}`, body: e.message, link: `/sales/leads/${leadId}` });
   }
 }
 

@@ -94,31 +94,34 @@ non-solar company can use the same flow with its own steps.
 ### Operations (projects)
 | Page | What it is for | Status |
 |---|---|---|
-| Operations dashboard | Active, ongoing, delayed projects; pending approvals | ⬜ |
-| Project pipeline | All projects by step; filters; CSV | ⬜ |
-| Project detail | Tabs: overview, progress (two tracks), site record, team, issues, documents, materials, payments | ⬜ |
-| Planner (coordinator) | Who goes where tomorrow; workforce availability; steps needing attention | ⬜ |
-| Customer payments | Payments logged by staff, waiting for accounts to confirm | ⬜ |
-| Team & KPI | Project managers, technicians: on-time steps, active / completed jobs | ⬜ |
-| Payouts & claims | Subcontractor claims, technician expenses, advances, earnings → approval | ⬜ |
-| Reports | Pipeline, most delayed, advances issued vs used, quality | ⬜ |
-| *Settings:* workflow templates, BOQ / work-order / QC / document templates, document checklist | | ⬜ |
+| Operations dashboard | Active, ongoing, delayed projects; pending approvals | ✅ |
+| Project pipeline | All projects by step; filters; CSV | ✅ |
+| Project detail | Tabs: overview, progress (two tracks), site record, team, issues, documents, materials, payments | ✅ (Materials tab when Inventory is on) |
+| Planner (coordinator) | Who goes where tomorrow; workforce availability; steps needing attention | ✅ (no skill grades yet) |
+| Customer payments | Payments logged by staff, waiting for accounts to confirm | ✅ |
+| Team & KPI | Project managers, technicians: on-time steps, active / completed jobs | ✅ (a report tab) |
+| Payouts & claims | Subcontractor claims, technician expenses, advances, earnings → approval | ✅ |
+| Reports | Pipeline, most delayed, advances issued vs used, quality | ✅ (quality later) |
+| *Settings:* workflow templates, document checklist | | ✅ |
+| *Settings:* steps that tick themselves on material events (list saved / confirmed, all dispatched / delivered) | | ✅ |
+| *Settings:* BOQ / work-order / QC templates | | ⬜ (a BOQ starts from the accepted quote's stock items; saved BOQ templates later) |
 
 ### Inventory & purchase (separate module)
 | Page | What it is for | Status |
 |---|---|---|
-| Inventory dashboard | Low stock, open POs, today's movements | ⬜ |
-| Items (SKU master) | Item, brand, category, unit, average cost, min / reorder level | ⬜ |
-| Stock ledger | Every movement in/out, manual adjustment, returns | ⬜ |
-| Demand planning | Forecast from projects vs free stock vs on order → to purchase | ⬜ |
-| Purchase orders | Draft → approval → ordered → received (partial) | ⬜ |
-| Vendors | Supplier directory | ⬜ |
-| BOQ & dispatch | Pack materials for each project, ready / in transit / delivered | ⬜ |
-| Deliveries | Delivery routes and courier, failed drops | ⬜ |
-| Stock away | Stock with staff, at sites, damaged, returns to check | ⬜ |
-| Project cost | Material cost per project | ⬜ |
-| Reports | Stock summary, movement, purchase, consumption, scrap | ⬜ |
-| *Settings:* warehouses, field stock, couriers, vehicles, drivers, return reasons | | ⬜ |
+| Inventory dashboard | Low stock, open POs, today's movements | ✅ |
+| Items (SKU master) | Item, brand, category, unit, average cost, min / reorder level | ✅ (item page: stock per warehouse, held for projects, movements) |
+| Stock ledger | Every movement in/out, manual adjustment, returns | ✅ (adjust with cost for opening stock; transfer between warehouses) |
+| Demand planning | Forecast from projects vs free stock vs on order → to purchase | ✅ (Raise PO pre-fills the order) |
+| Purchase orders | Draft → approval → ordered → received (partial) | ✅ (approval above a limit, never by the raiser; close short) |
+| Vendors | Supplier directory | ✅ |
+| BOQ & dispatch | Pack materials for each project, ready / in transit / delivered | ✅ (BOQ = project Materials tab; can't leave before the gate step, e.g. material payment) |
+| Deliveries | Delivery routes and courier, failed drops | ⬜ (dispatch records vehicle / courier, tracking, proof; routes later) |
+| Stock away | Stock with staff, at sites, damaged, returns to check | ✅ (stock with staff later) |
+| Project cost | Material cost per project | ✅ (plus approved expenses and subcontractor bills) |
+| Reports | Stock summary, movement, purchase, consumption, scrap | ✅ |
+| *Settings:* warehouses, PO approval limit | | ✅ |
+| *Settings:* field stock, couriers, vehicles, drivers, return reasons, serial numbers | | ⬜ |
 
 ### AMC & service
 | Page | What it is for | Status |
@@ -150,8 +153,8 @@ non-solar company can use the same flow with its own steps.
 | 1–4 | Platform, Sales CRM, quotes, field sales | ✅ done |
 | 4.1 | Move Field team out of Sales into "Field & people"; notifications bell | ✅ done |
 | 5 | Price book upgrade, leaderboard, targets, incentives, monitoring page, visit calendar, order-closure approval | ✅ done |
-| 6 | Workflow templates, projects with two tracks, planner, customer payments, payouts & claims, ops KPI and reports, technician jobs in My day | Operations |
-| 7 | Items, warehouses, ledger, BOQ, demand planning, POs, vendors, dispatch & delivery, stock away, project cost | Inventory |
+| 6 | Workflow templates, projects with two tracks, planner, customer payments, payouts & claims, ops KPI and reports, technician jobs in My day | ✅ done |
+| 7 | Items, warehouses, ledger, BOQ, demand planning, POs, vendors, dispatch & delivery, stock away, project cost | ✅ done |
 | 8 | AMC contracts, tickets, complaints | After-sales |
 | 9 | Employees, corrections, holidays, weekly offs, pay period | HR |
 | 10 | WhatsApp inbox and automations, Meta lead ads, accounting | Integrations |

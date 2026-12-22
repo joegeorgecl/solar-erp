@@ -1,3 +1,4 @@
+import { handOver } from './orders.controller';
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
@@ -168,6 +169,7 @@ export class LeadsController {
         activities: { orderBy: { createdAt: 'desc' }, take: 200, include: { user: { select: { id: true, name: true } } } },
         tasks: { orderBy: [{ status: 'asc' }, { dueAt: 'asc' }], include: { assignedTo: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } } } },
         quotes: { orderBy: { createdAt: 'desc' }, select: { id: true, number: true, title: true, status: true, total: true, createdAt: true } },
+        project: { select: { id: true, code: true, status: true } },
         visits: { orderBy: { scheduledAt: 'desc' }, take: 50, select: { id: true, purpose: true, status: true, scheduledAt: true, checkInAt: true, checkOutAt: true, checkInDistance: true, outcome: true, photos: true, assignedTo: { select: { id: true, name: true } } } },
       });
       // Other leads with the same phone, so duplicates are easy to spot.
@@ -274,6 +276,10 @@ export class LeadsController {
         include: leadInclude,
       });
       await this.log(tx, auth, id, 'STAGE', { remark: dto.remark, data: { from: (lead as any).stage.name, to: to.name, lostReason: dto.lostReason } });
+      if (to.kind === 'WON') {
+        await handOver(tx, auth.companyId, auth.id, id, null);
+        return tx.lead.findUnique({ where: { id }, include: leadInclude });
+      }
       return updated;
     });
   }
@@ -331,6 +337,7 @@ export class LeadsController {
         await assertCanMoveTo(tx, auth.companyId, to);
         await tx.lead.update({ where: { id }, data: { stageId: to.id, closedAt: to.kind !== 'OPEN' ? new Date() : null } });
         await this.log(tx, auth, id, 'STAGE', { data: { from: (lead as any).stage.name, to: to.name } });
+        if (to.kind === 'WON') await handOver(tx, auth.companyId, auth.id, id, null);
       }
       return tx.lead.findUnique({ where: { id }, include: leadInclude });
     });

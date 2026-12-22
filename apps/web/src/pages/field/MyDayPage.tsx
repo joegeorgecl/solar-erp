@@ -1,9 +1,11 @@
 // My day: the phone screen for people in the field. Start/end the day, today's visits, check in/out.
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useMutation } from '@tanstack/react-query';
-import { AlertTriangle, CalendarPlus, CheckCircle2, Clock, Gauge, LogIn, LogOut, MapPin, MessageCircle, Navigation, Phone, Play, Square } from 'lucide-react';
-import { post } from '../../lib/api';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { AlertTriangle, CalendarPlus, Check, CheckCircle2, Clock, Gauge, Lock, LogIn, LogOut, MapPin, MessageCircle, Navigation, Phone, Play, Square } from 'lucide-react';
+import { get, post } from '../../lib/api';
+import { shortDate } from '../../lib/ops';
+import { StepDoneModal } from '../ops/ProjectDetailPage';
 import { useMe } from '../../lib/auth';
 import { waLink } from '../../lib/sales';
 import { directionsLink, distLabel, getPosition, GpsError, useMyVisits, useToday, type Visit } from '../../lib/field';
@@ -135,6 +137,8 @@ export default function MyDayPage() {
         </>
       )}
 
+      {me?.modules?.includes('operations') && <MyJobs />}
+
       <DayDialog mode={dayDialog} field={field} startOdometer={day?.startOdometer ?? null} onClose={() => setDayDialog(null)} />
       <CheckOutModal visit={checkingOut} stages={visits.data?.stages ?? []} onClose={() => setCheckingOut(null)}
         gps={() => getPosition(10_000).catch(() => null)}
@@ -142,6 +146,58 @@ export default function MyDayPage() {
       <ScheduleVisitModal open={scheduling} onClose={() => setScheduling(false)} />
       <VisitDetailModal id={viewing} onClose={() => setViewing(null)} />
     </div>
+  );
+}
+
+interface Job {
+  id: string; name: string; dueDate: string | null; plannedFor: string | null; locked: boolean; waitingOn: string[]; late: boolean; bucket: 'today' | 'overdue' | 'later';
+  project: { id: string; code: string; name: string; phone: string; address: string | null; city: string | null; siteLat: number | null; siteLng: number | null };
+}
+
+/** Project steps given to me: planned for today first, then overdue, then the rest. */
+function MyJobs() {
+  const { data } = useQuery({ queryKey: ['my-jobs'], queryFn: () => get<{ items: Job[] }>('/ops/my-jobs') });
+  const [doing, setDoing] = useState<Job | null>(null);
+  const [more, setMore] = useState(false);
+  if (!data || !data.items.length) return null;
+  const groups: [Job['bucket'], string][] = [['today', 'Jobs for today'], ['overdue', 'Overdue jobs'], ['later', 'Coming up']];
+  return (
+    <>
+      {groups.map(([b, title]) => {
+        let jobs = data.items.filter((j) => j.bucket === b);
+        if (!jobs.length) return null;
+        const hidden = b === 'later' && !more ? Math.max(0, jobs.length - 3) : 0;
+        if (hidden) jobs = jobs.slice(0, 3);
+        return (
+          <div key={b} className="space-y-3">
+            <h2 className={cx('flex items-center gap-2 font-semibold', b === 'overdue' && 'text-red-700')}>{b === 'overdue' && <AlertTriangle className="size-4" />}{title}</h2>
+            {jobs.map((j) => (
+              <Card key={j.id} className="p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium">{j.name}</p>
+                    <Link to={`/ops/projects/${j.project.id}`} className="text-sm text-slate-600 hover:text-brand-700">{j.project.name} · {j.project.code}</Link>
+                    <p className="text-xs text-slate-500">
+                      {[j.project.address, j.project.city].filter(Boolean).join(', ')}
+                      {j.dueDate && <span className={cx(j.late && 'font-medium text-red-600')}> · due {shortDate(j.dueDate)}</span>}
+                      {j.plannedFor && b !== 'today' && <> · planned {shortDate(j.plannedFor)}</>}
+                    </p>
+                    {j.locked && <p className="mt-1 flex items-center gap-1 text-xs text-slate-500"><Lock className="size-3" /> Waiting on {j.waitingOn.join(', ')}</p>}
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    <a href={`tel:${j.project.phone}`} aria-label="Call customer" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><Phone className="size-4" /></a>
+                    {(j.project.siteLat != null || j.project.address) && <a href={directionsLink(j.project)} target="_blank" rel="noreferrer" aria-label="Directions" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><Navigation className="size-4" /></a>}
+                  </div>
+                </div>
+                {!j.locked && <Button className="mt-3 w-full" variant={b === 'later' ? 'secondary' : 'primary'} onClick={() => setDoing(j)}><Check className="size-4" /> Mark done</Button>}
+              </Card>
+            ))}
+            {hidden > 0 && <button onClick={() => setMore(true)} className="w-full text-center text-sm text-brand-600 hover:underline">{hidden} more</button>}
+          </div>
+        );
+      })}
+      {doing && <StepDoneModal projectId={doing.project.id} step={doing} onClose={() => setDoing(null)} />}
+    </>
   );
 }
 

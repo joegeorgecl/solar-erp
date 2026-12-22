@@ -24,7 +24,8 @@ export const MODULE_ICONS: Record<string, typeof Home> = {
 };
 
 /** Where each module opens. Modules not built yet use the placeholder page. */
-export const moduleHome = (key: string) => (key === 'sales' ? '/sales' : key === 'hr' ? '/attendance' : `/m/${key}`);
+export const moduleHome = (key: string) =>
+  key === 'sales' ? '/sales' : key === 'hr' ? '/attendance' : key === 'operations' ? '/ops' : key === 'coordinator' ? '/ops/planner' : key === 'inventory' ? '/inv' : `/m/${key}`;
 
 const groupCls = 'px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-slate-500';
 
@@ -85,7 +86,9 @@ export default function AppLayout() {
   const pending = usePendingApprovals();
 
   const enabled = usage?.modules.filter((m) => m.enabled) ?? [];
-  const fieldOn = !!me?.modules?.some((m) => m === 'sales' || m === 'hr');
+  const fieldOn = !!me?.modules?.some((m) => m === 'sales' || m === 'hr' || m === 'operations');
+  const opsOn = !!me?.modules?.includes('operations');
+  const coordOn = !!me?.modules?.includes('coordinator');
   const teamView = can('attendance.view_team', 'attendance.view_all');
   const nearlyFull = usage?.items.filter((i) => i.limit > 0 && i.used / i.limit >= 0.9) ?? [];
 
@@ -113,10 +116,42 @@ export default function AppLayout() {
         <div className={groupCls}>Modules</div>
         {enabled.map((m) => {
           const Icon = MODULE_ICONS[m.key] ?? Home;
-          const home = moduleHome(m.key);
+          const opsBoss = can('ops.reports', 'projects.manage');
+          // Planning needs Operations to plan in, and the right to give out steps.
+          if (m.key === 'coordinator' && (!opsOn || !can('projects.manage'))) return null;
+          if (m.key === 'inventory' && !can('inventory.view', 'po.create', 'po.approve', 'po.receive', 'dispatch.manage', 'items.manage', 'boq.manage')) return null;
+          const home = m.key === 'operations' && !opsBoss ? '/ops/projects'
+            : m.key === 'inventory' && !can('inventory.view') ? (can('po.create', 'po.approve', 'po.receive') ? '/inv/pos' : can('dispatch.manage') ? '/inv/dispatch' : '/inv/items')
+            : moduleHome(m.key);
           return (
             <div key={m.key}>
-              <NavLink to={home} end={m.key !== 'sales'} className={navCls}><Icon className="size-4" /> {m.name}</NavLink>
+              <NavLink to={home} end={m.key !== 'sales' && m.key !== 'operations' && m.key !== 'inventory'} className={m.key === 'operations' ? () => navCls({ isActive: loc.pathname.startsWith('/ops') && !(coordOn && loc.pathname.startsWith('/ops/planner')) }) : navCls}><Icon className="size-4" /> {m.name}</NavLink>
+              {m.key === 'operations' && loc.pathname.startsWith('/ops') && (
+                <div className="mt-1 space-y-0.5">
+                  {opsBoss && <NavLink to="/ops" end className={subCls}>Dashboard</NavLink>}
+                  <NavLink to="/ops/projects" className={subCls}>Projects</NavLink>
+                  {coordOn && can('projects.manage') && <NavLink to="/ops/planner" className={subCls}>Planner</NavLink>}
+                  {can('payments.log', 'payments.confirm') && <NavLink to="/ops/payments" className={subCls}>Customer payments</NavLink>}
+                  <NavLink to="/ops/claims" className={subCls}>Claims & payouts</NavLink>
+                  {can('ops.reports') && <NavLink to="/ops/reports" className={subCls}>Reports</NavLink>}
+                  {can('ops.settings') && <NavLink to="/ops/settings" className={subCls}>Ops settings</NavLink>}
+                </div>
+              )}
+              {m.key === 'inventory' && loc.pathname.startsWith('/inv') && (
+                <div className="mt-1 space-y-0.5">
+                  {can('inventory.view') && <NavLink to="/inv" end className={subCls}>Dashboard</NavLink>}
+                  {can('inventory.view', 'boq.manage', 'po.create') && <NavLink to="/inv/items" className={subCls}>Items</NavLink>}
+                  {can('inventory.view') && <NavLink to="/inv/ledger" className={subCls}>Stock ledger</NavLink>}
+                  {can('inventory.view', 'po.create') && <NavLink to="/inv/demand" className={subCls}>Demand planning</NavLink>}
+                  {can('inventory.view', 'po.create', 'po.approve', 'po.receive') && <NavLink to="/inv/pos" className={subCls}>Purchase orders</NavLink>}
+                  {can('inventory.view', 'po.create', 'items.manage') && <NavLink to="/inv/vendors" className={subCls}>Vendors</NavLink>}
+                  {can('inventory.view', 'dispatch.manage') && <NavLink to="/inv/dispatch" className={subCls}>Dispatch</NavLink>}
+                  {can('inventory.view') && <NavLink to="/inv/away" className={subCls}>Stock away</NavLink>}
+                  {can('inventory.view') && <NavLink to="/inv/cost" className={subCls}>Project cost</NavLink>}
+                  {can('inventory.view') && <NavLink to="/inv/reports" className={subCls}>Reports</NavLink>}
+                  {can('inventory.settings') && <NavLink to="/inv/settings" className={subCls}>Inventory settings</NavLink>}
+                </div>
+              )}
               {m.key === 'sales' && loc.pathname.startsWith('/sales') && (
                 <div className="mt-1 space-y-0.5">
                   <NavLink to="/sales" end className={subCls}>Dashboard</NavLink>

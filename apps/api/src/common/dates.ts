@@ -51,3 +51,14 @@ export function fyMonths(fy: number): string[] {
     return `${m > 12 ? fy + 1 : fy}-${String(((m - 1) % 12) + 1).padStart(2, '0')}`;
   });
 }
+
+/** The moment a calendar date ("2026-12-22", or a @db.Date value) starts in zone `tz`. */
+export function dayStart(tz: string, date: string | Date): Date {
+  const key = typeof date === 'string' ? date : date.toISOString().slice(0, 10);
+  return startOfDay(tz, new Date(key + 'T12:00:00Z'));
+}
+
+/** True if a moment falls on or before the given calendar date (in zone `tz`): "done on time". */
+export function byEndOf(tz: string, at: Date, date: Date) {
+  return at < dayStart(tz, new Date(date.getTime() + 86_400_000));
+}

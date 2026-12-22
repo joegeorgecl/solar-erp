@@ -3,14 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Plus, Search } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, cx, useToast } from '../../components/ui';
 import { get, patch, post } from '../../lib/api';
-import { useCan } from '../../lib/auth';
+import { useCan, useMe } from '../../lib/auth';
 import { money, type PriceBook, type Product } from '../../lib/quotes';
 
 type Form = {
   name: string; sku: string; category: string; description: string; unit: string; price: string; taxRate: string; hsn: string;
-  segment: string; systemType: string; capacityKw: string; active: boolean;
+  segment: string; systemType: string; capacityKw: string; active: boolean; itemId: string;
 };
-const empty: Form = { name: '', sku: '', category: '', description: '', unit: 'Nos', price: '', taxRate: '18', hsn: '', segment: '', systemType: '', capacityKw: '', active: true };
+const empty: Form = { name: '', sku: '', category: '', description: '', unit: 'Nos', price: '', taxRate: '18', hsn: '', segment: '', systemType: '', capacityKw: '', active: true, itemId: '' };
 const GST = ['0', '5', '12', '18', '28'];
 const SEGMENTS = ['Residential', 'Commercial', 'Industrial'];
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
@@ -45,11 +45,15 @@ function Products({ manage }: { manage: boolean }) {
   });
   const [editing, setEditing] = useState<Product | 'new' | null>(null);
   const [form, setForm] = useState<Form>(empty);
+  const { data: me } = useMe();
+  const invOn = !!me?.modules?.includes('inventory');
+  const { data: stock } = useQuery({ queryKey: ['inv-meta'], queryFn: () => get<{ items: { id: string; sku: string; name: string }[] }>('/inv/meta'), enabled: invOn && manage, staleTime: 60_000 });
 
   const body = (f: Form, active = f.active) => ({
     name: f.name, sku: f.sku || null, category: f.category || null, description: f.description || null, unit: f.unit || 'Nos',
     price: Number(f.price), taxRate: Number(f.taxRate), hsn: f.hsn || null, segment: f.segment || null, systemType: f.systemType || null,
     capacityKw: f.capacityKw === '' ? null : Number(f.capacityKw), active,
+    ...(invOn && { itemId: f.itemId || null }),
   });
   const save = useMutation({
     mutationFn: () => (editing === 'new' ? post('/sales/products', body(form)) : patch(`/sales/products/${(editing as Product).id}`, body(form))),
@@ -146,6 +150,7 @@ function Products({ manage }: { manage: boolean }) {
           <Field label="Type" hint="e.g. On-grid, Hybrid, Off-grid"><Input value={form.systemType} onChange={set('systemType')} /></Field>
           <Field label="Capacity per unit (kW)" hint="Used for kW targets and per-kW incentives"><Input type="number" min={0} step="0.001" value={form.capacityKw} onChange={set('capacityKw')} /></Field>
           <Field label="Unit" hint="e.g. Nos, kW, m, set"><Input value={form.unit} onChange={set('unit')} /></Field>
+          {invOn && <Field label="Stock item" hint="What this draws from the store. Accepted quotes count towards demand planning."><Select value={form.itemId} onChange={set('itemId')}><option value="">Not stocked (service, kit…)</option>{stock?.items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.sku})</option>)}</Select></Field>}
           <Field label="List price before GST (₹) *" hint={editing !== 'new' ? 'Also updates the price list in force today' : undefined}>
             <Input type="number" min={0} step="0.01" value={form.price} onChange={set('price')} />
           </Field>
@@ -167,7 +172,7 @@ function Products({ manage }: { manage: boolean }) {
 function toForm(p: Product): Form {
   return {
     name: p.name, sku: p.sku ?? '', category: p.category ?? '', description: p.description ?? '', unit: p.unit, price: String(p.listPrice ?? p.price),
-    taxRate: String(p.taxRate), hsn: p.hsn ?? '', segment: p.segment ?? '', systemType: p.systemType ?? '', capacityKw: p.capacityKw == null ? '' : String(p.capacityKw), active: p.active,
+    taxRate: String(p.taxRate), hsn: p.hsn ?? '', segment: p.segment ?? '', systemType: p.systemType ?? '', capacityKw: p.capacityKw == null ? '' : String(p.capacityKw), active: p.active, itemId: p.itemId ?? '',
   };
 }
 

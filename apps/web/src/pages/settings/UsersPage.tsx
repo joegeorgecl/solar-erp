@@ -28,6 +28,7 @@ export default function UsersPage() {
   const [form, setForm] = useState<Form>(empty);
   const [resetFor, setResetFor] = useState<User | null>(null);
   const [newPassword, setNewPassword] = useState('');
+  const [leaving, setLeaving] = useState<User | null>(null);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['users'] });
@@ -68,6 +69,7 @@ export default function UsersPage() {
   }
 
   if (users.isLoading) return <Spinner />;
+  const deactivateModal = leaving && <DeactivateModal user={leaving} users={users.data ?? []} onClose={() => setLeaving(null)} onDone={() => { setLeaving(null); refresh(); }} />;
   const seats = usage?.items.find((i) => i.key === 'users');
   const list = (users.data ?? []).filter((u) => (!status || u.status === status) && (u.name + u.email).toLowerCase().includes(q.toLowerCase()));
 
@@ -105,7 +107,7 @@ export default function UsersPage() {
                   <Button variant="ghost" title="Edit" onClick={() => open(u)}><Pencil className="size-4" /></Button>
                   <Button variant="ghost" title="Reset password" onClick={() => { reset.reset(); setNewPassword(''); setResetFor(u); }}><KeyRound className="size-4" /></Button>
                   {u.id !== me?.id && (
-                    <Button variant={u.status === 'ACTIVE' ? 'danger' : 'secondary'} onClick={() => setStatusMut.mutate(u)}>
+                    <Button variant={u.status === 'ACTIVE' ? 'danger' : 'secondary'} onClick={() => (u.status === 'ACTIVE' ? setLeaving(u) : setStatusMut.mutate(u))}>
                       {u.status === 'ACTIVE' ? 'Deactivate' : 'Reactivate'}
                     </Button>
                   )}
@@ -158,6 +160,52 @@ export default function UsersPage() {
         </Field>
         <ErrorText error={reset.error} />
       </Modal>
+      {deactivateModal}
     </div>
+  );
+}
+
+/** Deactivating someone: if they still have open project work, say who takes it over. */
+function DeactivateModal({ user, users, onClose, onDone }: { user: User; users: User[]; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const { data: me } = useMe();
+  const ops = !!me?.modules?.includes('operations');
+  const work = useQuery({ queryKey: ['open-work', user.id], queryFn: () => get<{ steps: number; projects: number; issues: number; total: number }>(`/users/${user.id}/open-work`), enabled: ops });
+  const [to, setTo] = useState('');
+  const has = (work.data?.total ?? 0) > 0;
+  const go = useMutation({
+    mutationFn: () => patch(`/users/${user.id}`, { status: 'DEACTIVATED', ...(has && { handOverTo: to === '_none' ? null : to }) }),
+    onSuccess: () => {
+      const who = users.find((u) => u.id === to)?.name;
+      toast('ok', has && who ? `${user.name} deactivated. Their work went to ${who}.` : `${user.name} deactivated`);
+      onDone();
+    },
+  });
+  const others = users.filter((u) => u.status === 'ACTIVE' && u.id !== user.id);
+  const parts = work.data ? [
+    work.data.steps && `${work.data.steps} open step${work.data.steps > 1 ? 's' : ''}`,
+    work.data.projects && `${work.data.projects} project${work.data.projects > 1 ? 's' : ''} they manage`,
+    work.data.issues && `${work.data.issues} open issue${work.data.issues > 1 ? 's' : ''}`,
+  ].filter(Boolean) : [];
+  return (
+    <Modal open title={`Deactivate ${user.name}?`} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant="danger" loading={go.isPending} disabled={(ops && work.isLoading) || (has && !to)} onClick={() => go.mutate()}>Deactivate</Button></>}>
+      <p className="text-sm text-slate-600">They can no longer sign in, and their seat is freed. Their history stays.</p>
+      {ops && work.isLoading && <Spinner />}
+      {has && (
+        <>
+          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{user.name} still has {parts.join(', ')} in running projects.</p>
+          <Field label="Who takes over?">
+            <Select autoFocus value={to} onChange={(e) => setTo(e.target.value)}>
+              <option value="">Choose…</option>
+              {others.map((u) => <option key={u.id} value={u.id}>{u.name}{u.roles.length ? ` · ${u.roles.map((r) => r.name).join(', ')}` : ''}</option>)}
+              <option value="_none">Nobody for now (leave unassigned)</option>
+            </Select>
+          </Field>
+          {to === '_none' && <p className="text-xs text-slate-500">The steps show as "not given to anyone" on each project and in the planner.</p>}
+        </>
+      )}
+      <ErrorText error={go.error} />
+    </Modal>
   );
 }

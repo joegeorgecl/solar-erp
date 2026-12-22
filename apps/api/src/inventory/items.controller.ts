@@ -1,0 +1,249 @@
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { ItemStatus, Prisma } from '@prisma/client';
+import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
+import { plain } from '../common/decimal';
+import { nextCode } from '../common/numbering';
+import { PrismaService, Tx } from '../prisma/prisma.service';
+import { ensureInventoryDefaults, UNITS } from './stock';
+
+const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
+
+class ItemDto {
+  @IsOptional() @IsString() @MaxLength(40) sku?: string; // blank: next number in the item series
+  @IsString() @MinLength(1) @MaxLength(120) name: string;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) brand?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) category?: string | null;
+  @IsString() @MinLength(1) @MaxLength(20) unit: string;
+  @IsOptional() @nullable() @IsString() @MaxLength(20) hsn?: string | null;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) minStock?: number;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) reorderQty?: number;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) avgCost?: number; // only when there is no stock yet
+  @IsOptional() @IsIn(['ACTIVE', 'INACTIVE', 'DISCONTINUED']) status?: ItemStatus;
+  @IsOptional() @nullable() @IsString() @MaxLength(500) notes?: string | null;
+}
+
+class VendorDto {
+  @IsString() @MinLength(1) @MaxLength(120) name: string;
+  @IsOptional() @nullable() @IsString() @MaxLength(80) contactName?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(20) phone?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(120) email?: string | null;
+  @IsOptional() @nullable() @Matches(/^[0-9A-Z]{15}$/, { message: 'GSTIN is 15 letters and digits' }) gstin?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(500) notes?: string | null;
+  @IsOptional() @IsBoolean() active?: boolean;
+}
+
+class WarehouseDto {
+  @IsString() @MinLength(1) @MaxLength(20) code: string;
+  @IsString() @MinLength(1) @MaxLength(80) name: string;
+  @IsOptional() @nullable() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(80) city?: string | null;
+  @IsOptional() @IsBoolean() isDefault?: boolean;
+  @IsOptional() @IsBoolean() active?: boolean;
+}
+
+class SettingsDto {
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) poApprovalAbove?: number | null;
+}
+
+class ItemQuery {
+  @IsOptional() @IsString() q?: string;
+  @IsOptional() @IsString() category?: string;
+  @IsOptional() @IsString() brand?: string;
+  @IsOptional() @IsIn(['ACTIVE', 'INACTIVE', 'DISCONTINUED', 'all']) status?: string;
+  @IsOptional() @IsIn(['healthy', 'low', 'out']) health?: string;
+  @IsOptional() @IsString() warehouseId?: string;
+}
+
+const num = (d: Prisma.Decimal | null | undefined) => (d ? d.toNumber() : 0);
+
+/** Items (SKU master), vendors, warehouses and inventory settings. */
+@RequireModule('inventory')
+@Controller('inv')
+export class ItemsController {
+  constructor(private prisma: PrismaService) {}
+
+  /** Everything the inventory screens need to fill their pickers. */
+  @Get('meta')
+  meta(@Auth() auth: AuthContext) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      await ensureInventoryDefaults(tx, auth.companyId);
+      const [warehouses, items, vendors, company] = await Promise.all([
+        tx.warehouse.findMany({ orderBy: [{ isDefault: 'desc' }, { name: 'asc' }] }),
+        tx.item.findMany({ where: { status: { not: 'DISCONTINUED' } }, select: { id: true, sku: true, name: true, brand: true, category: true, unit: true, avgCost: true, status: true }, orderBy: { name: 'asc' } }),
+        tx.vendor.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+        tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { poApprovalAbove: true } }),
+      ]);
+      return plain({
+        warehouses, items, vendors, units: UNITS, poApprovalAbove: company.poApprovalAbove,
+        categories: [...new Set(items.map((i) => i.category).filter(Boolean))].sort(),
+        brands: [...new Set(items.map((i) => i.brand).filter(Boolean))].sort(),
+      });
+    });
+  }
+
+  // ── Items ──
+
+  @Get('items')
+  @RequirePermissions('inventory.view', 'boq.manage', 'po.create')
+  items(@Auth() auth: AuthContext, @Query() f: ItemQuery) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const where: Prisma.ItemWhereInput = {
+        ...(f.status !== 'all' && { status: (f.status as ItemStatus) || { not: 'DISCONTINUED' } }),
+        ...(f.category && { category: f.category }),
+        ...(f.brand && { brand: f.brand }),
+        ...(f.q?.trim() && { OR: [{ name: { contains: f.q.trim(), mode: 'insensitive' } }, { sku: { contains: f.q.trim(), mode: 'insensitive' } }, { brand: { contains: f.q.trim(), mode: 'insensitive' } }] }),
+      };
+      const [items, levels, onOrder] = await Promise.all([
+        tx.item.findMany({ where, orderBy: { name: 'asc' }, include: { _count: { select: { products: true } } } }),
+        tx.stockLevel.findMany({ where: f.warehouseId ? { warehouseId: f.warehouseId } : {} }),
+        tx.poLine.findMany({ where: { po: { status: { in: ['ORDERED', 'PARTIAL'] }, ...(f.warehouseId && { warehouseId: f.warehouseId }) } }, select: { itemId: true, qty: true, received: true } }),
+      ]);
+      const rows = items.map((i) => {
+        const mine = levels.filter((l) => l.itemId === i.id);
+        const onHand = mine.reduce((a, l) => a + num(l.onHand), 0);
+        const reserved = mine.reduce((a, l) => a + num(l.reserved), 0);
+        const damaged = mine.reduce((a, l) => a + num(l.damaged), 0);
+        const ordered = onOrder.filter((l) => l.itemId === i.id).reduce((a, l) => a + num(l.qty) - num(l.received), 0);
+        const min = num(i.minStock); // one figure for the whole company
+        const health = onHand <= 0 ? 'out' : onHand - reserved < min ? 'low' : 'healthy';
+        const { _count, ...rest } = i;
+        return { ...rest, onHand, reserved, free: onHand - reserved, damaged, onOrder: ordered, value: onHand * num(i.avgCost), health, linkedProducts: _count.products };
+      });
+      return plain(f.health ? rows.filter((r) => r.health === f.health) : rows);
+    });
+  }
+
+  @Post('items')
+  @RequirePermissions('items.manage')
+  createItem(@Auth() auth: AuthContext, @Body() dto: ItemDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const sku = dto.sku?.trim().toUpperCase() || (await nextCode(tx, auth.companyId, 'item', auth.timezone));
+      if (await tx.item.findFirst({ where: { sku } })) throw new BadRequestException(`Item code ${sku} is taken`);
+      return plain(await tx.item.create({ data: { companyId: auth.companyId, sku, ...this.fields(dto), avgCost: dto.avgCost ?? 0 } }));
+    });
+  }
+
+  @Patch('items/:id')
+  @RequirePermissions('items.manage')
+  updateItem(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ItemDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const item = await tx.item.findUnique({ where: { id } });
+      if (!item) throw new NotFoundException('Item not found');
+      const sku = dto.sku?.trim().toUpperCase() || item.sku;
+      if (sku !== item.sku && (await tx.item.findFirst({ where: { sku } }))) throw new BadRequestException(`Item code ${sku} is taken`);
+      // The average cost is kept by receipts once stock exists; it can only be typed in for an item never stocked.
+      const stocked = await tx.stockMove.count({ where: { itemId: id } });
+      if (dto.avgCost !== undefined && stocked && dto.avgCost !== item.avgCost.toNumber()) throw new BadRequestException('The average cost comes from purchases once an item has moved. Use a stock adjustment with a cost instead.');
+      return plain(await tx.item.update({ where: { id }, data: { sku, ...this.fields(dto), ...(!stocked && dto.avgCost !== undefined && { avgCost: dto.avgCost }) } }));
+    });
+  }
+
+  /** One item: stock per warehouse, where it is held for projects, and its latest movements. */
+  @Get('items/:id')
+  @RequirePermissions('inventory.view', 'boq.manage', 'po.create')
+  item(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const item = await tx.item.findUnique({ where: { id }, include: { products: { select: { id: true, name: true } } } });
+      if (!item) throw new NotFoundException('Item not found');
+      const [stock, moves, held] = await Promise.all([
+        tx.stockLevel.findMany({ where: { itemId: id }, include: { warehouse: { select: { id: true, name: true } } } }),
+        tx.stockMove.findMany({ where: { itemId: id }, orderBy: { createdAt: 'desc' }, take: 100, include: { warehouse: { select: { name: true } }, user: { select: { name: true } }, project: { select: { id: true, code: true, name: true } } } }),
+        tx.projectMaterial.findMany({ where: { itemId: id, reserved: { gt: 0 } }, include: { project: { select: { id: true, code: true, name: true } } } }),
+      ]);
+      return plain({ item, stock, moves, held });
+    });
+  }
+
+  private fields(dto: ItemDto) {
+    return {
+      name: dto.name.trim(), brand: dto.brand?.trim() || null, category: dto.category?.trim() || null, unit: dto.unit.trim(), hsn: dto.hsn?.trim() || null,
+      minStock: dto.minStock ?? 0, reorderQty: dto.reorderQty ?? 0, status: dto.status ?? 'ACTIVE', notes: dto.notes?.trim() || null,
+    };
+  }
+
+  // ── Vendors ──
+
+  @Get('vendors')
+  @RequirePermissions('inventory.view', 'po.create', 'items.manage')
+  vendors(@Auth() auth: AuthContext) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const vendors = await tx.vendor.findMany({ orderBy: [{ active: 'desc' }, { name: 'asc' }] });
+      const pos = await tx.purchaseOrder.groupBy({ by: ['vendorId'], where: { status: { in: ['ORDERED', 'PARTIAL', 'RECEIVED'] } }, _count: true, _sum: { total: true }, _max: { createdAt: true } });
+      const open = await tx.purchaseOrder.groupBy({ by: ['vendorId'], where: { status: { in: ['PENDING_APPROVAL', 'ORDERED', 'PARTIAL'] } }, _count: true });
+      return plain(vendors.map((v) => {
+        const p = pos.find((x) => x.vendorId === v.id);
+        return { ...v, orders: p?._count ?? 0, purchased: p?._sum.total ?? 0, lastOrder: p?._max.createdAt ?? null, openOrders: open.find((x) => x.vendorId === v.id)?._count ?? 0 };
+      }));
+    });
+  }
+
+  @Post('vendors')
+  @RequirePermissions('items.manage', 'po.create')
+  createVendor(@Auth() auth: AuthContext, @Body() dto: VendorDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      if (await tx.vendor.findFirst({ where: { name: { equals: dto.name.trim(), mode: 'insensitive' } } })) throw new BadRequestException('A vendor with this name exists');
+      return tx.vendor.create({ data: { companyId: auth.companyId, ...this.vendorFields(dto) } });
+    });
+  }
+
+  @Patch('vendors/:id')
+  @RequirePermissions('items.manage', 'po.create')
+  updateVendor(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: VendorDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      if (!(await tx.vendor.findUnique({ where: { id } }))) throw new NotFoundException('Vendor not found');
+      if (await tx.vendor.findFirst({ where: { id: { not: id }, name: { equals: dto.name.trim(), mode: 'insensitive' } } })) throw new BadRequestException('A vendor with this name exists');
+      return tx.vendor.update({ where: { id }, data: this.vendorFields(dto) });
+    });
+  }
+
+  private vendorFields(dto: VendorDto) {
+    return {
+      name: dto.name.trim(), contactName: dto.contactName?.trim() || null, phone: dto.phone?.trim() || null, email: dto.email?.trim() || null,
+      gstin: dto.gstin || null, address: dto.address?.trim() || null, notes: dto.notes?.trim() || null, active: dto.active ?? true,
+    };
+  }
+
+  // ── Warehouses and settings ──
+
+  @Post('warehouses')
+  @RequirePermissions('inventory.settings')
+  createWarehouse(@Auth() auth: AuthContext, @Body() dto: WarehouseDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const code = dto.code.trim().toUpperCase();
+      if (await tx.warehouse.findFirst({ where: { code } })) throw new BadRequestException(`Warehouse code ${code} is taken`);
+      if (dto.isDefault) await tx.warehouse.updateMany({ data: { isDefault: false } });
+      return tx.warehouse.create({ data: { companyId: auth.companyId, code, name: dto.name.trim(), address: dto.address?.trim() || null, city: dto.city?.trim() || null, isDefault: !!dto.isDefault, active: true } });
+    });
+  }
+
+  @Patch('warehouses/:id')
+  @RequirePermissions('inventory.settings')
+  updateWarehouse(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: WarehouseDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const w = await tx.warehouse.findUnique({ where: { id } });
+      if (!w) throw new NotFoundException('Warehouse not found');
+      const code = dto.code.trim().toUpperCase();
+      if (code !== w.code && (await tx.warehouse.findFirst({ where: { code } }))) throw new BadRequestException(`Warehouse code ${code} is taken`);
+      if (w.isDefault && dto.isDefault === false) throw new BadRequestException('Make another warehouse the default instead');
+      if (dto.active === false) {
+        if (w.isDefault) throw new BadRequestException('The default warehouse cannot be closed');
+        if (await this.holdsStock(tx, id)) throw new BadRequestException('This warehouse still holds stock. Move it out first.');
+      }
+      if (dto.isDefault) await tx.warehouse.updateMany({ where: { id: { not: id } }, data: { isDefault: false } });
+      return tx.warehouse.update({ where: { id }, data: { code, name: dto.name.trim(), address: dto.address?.trim() || null, city: dto.city?.trim() || null, isDefault: dto.isDefault ?? w.isDefault, active: dto.isDefault ? true : dto.active ?? w.active } });
+    });
+  }
+
+  @Patch('settings')
+  @RequirePermissions('inventory.settings')
+  async settings(@Auth() auth: AuthContext, @Body() dto: SettingsDto) {
+    // The company row is not writable by the tenant role; this touches only the caller's own company.
+    return plain(await this.prisma.admin.company.update({ where: { id: auth.companyId }, data: { poApprovalAbove: dto.poApprovalAbove ?? null }, select: { poApprovalAbove: true } }));
+  }
+
+  private async holdsStock(tx: Tx, warehouseId: string) {
+    return !!(await tx.stockLevel.count({ where: { warehouseId, OR: [{ onHand: { not: 0 } }, { damaged: { not: 0 } }] } }));
+  }
+}

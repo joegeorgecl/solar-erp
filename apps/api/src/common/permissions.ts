@@ -58,9 +58,44 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'attendance.view_all', label: "See everyone's attendance and live location", group: 'Attendance' },
   { key: 'attendance.settings', label: 'Manage work locations and attendance rules', group: 'Attendance' },
   { key: 'tasks.assign', label: 'Give tasks to other people', group: 'Organisation' },
+
+  // Operations (Phase 6). Anyone can work the project steps given to them and claim their own expenses.
+  { key: 'projects.view_all', label: 'See all projects (otherwise only those you manage or have steps in)', group: 'Operations', module: 'operations' },
+  { key: 'projects.manage', label: 'Create projects, assign and plan steps, hold or cancel', group: 'Operations', module: 'operations' },
+  { key: 'ops.settings', label: 'Manage workflow templates', group: 'Operations', module: 'operations' },
+  { key: 'ops.reports', label: 'See the operations dashboard, team KPIs and reports', group: 'Operations', module: 'operations' },
+  { key: 'payments.log', label: 'Log customer payments', group: 'Payments & claims', module: 'operations' },
+  { key: 'payments.confirm', label: 'Confirm or reject customer payments (accounts)', group: 'Payments & claims', module: 'operations' },
+  { key: 'claims.approve', label: 'Approve expense claims, advances and payouts', group: 'Payments & claims', module: 'operations' },
+  { key: 'claims.pay', label: 'Mark approved claims as paid (accounts)', group: 'Payments & claims', module: 'operations' },
+  { key: 'claims.raise_for_others', label: 'Record subcontractor bills and earnings for others', group: 'Payments & claims', module: 'operations' },
+
+  // Inventory (Phase 7)
+  { key: 'inventory.view', label: 'See items, stock, the ledger and inventory reports', group: 'Inventory', module: 'inventory' },
+  { key: 'items.manage', label: 'Add and edit items and vendors', group: 'Inventory', module: 'inventory' },
+  { key: 'stock.adjust', label: 'Adjust and transfer stock, check returns, write off damaged stock', group: 'Inventory', module: 'inventory' },
+  { key: 'boq.manage', label: "Edit and confirm a project's material list (reserves stock)", group: 'Inventory', module: 'inventory' },
+  { key: 'dispatch.manage', label: 'Pack and dispatch material to sites', group: 'Inventory', module: 'inventory' },
+  { key: 'po.create', label: 'Create purchase orders', group: 'Purchase', module: 'inventory' },
+  { key: 'po.approve', label: 'Approve purchase orders above the limit', group: 'Purchase', module: 'inventory' },
+  { key: 'po.receive', label: 'Receive goods against purchase orders', group: 'Purchase', module: 'inventory' },
+  { key: 'inventory.settings', label: 'Manage warehouses and purchase rules', group: 'Inventory', module: 'inventory' },
 ];
 
 export const ALL_PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
+
+/** Operations roles; also added to existing companies by the Phase 6 migration (keep the two in step). */
+export const OPS_ROLES: { name: string; description: string; permissions: string[] }[] = [
+  { name: 'Project Manager', description: 'Runs projects from order to completion', permissions: ['users.view', 'projects.view_all', 'projects.manage', 'ops.reports', 'payments.log', 'claims.approve', 'claims.raise_for_others', 'tasks.assign', 'attendance.view_team', 'attendance.anywhere', 'inventory.view', 'boq.manage'] },
+  { name: 'Technician', description: 'Does the site work given to them', permissions: ['attendance.anywhere'] },
+  { name: 'Accounts', description: 'Confirms payments and pays claims', permissions: ['projects.view_all', 'payments.log', 'payments.confirm', 'claims.pay', 'ops.reports'] },
+];
+
+/** Inventory roles; also added by the Phase 7 migration (keep the two in step). */
+export const INVENTORY_ROLES: { name: string; description: string; permissions: string[] }[] = [
+  { name: 'Store Keeper', description: 'Runs the warehouse: receipts, dispatches, returns', permissions: ['inventory.view', 'items.manage', 'stock.adjust', 'boq.manage', 'dispatch.manage', 'po.receive', 'attendance.anywhere'] },
+  { name: 'Purchase Officer', description: 'Buys material and looks after vendors', permissions: ['inventory.view', 'items.manage', 'po.create'] },
+];
 
 // Roles every new company starts with. Admin is a system role and always has every permission.
 export const DEFAULT_ROLES: { name: string; description: string; permissions: string[]; isSystem?: boolean; maxDiscount?: number }[] = [
@@ -73,4 +108,6 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   },
   { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit', 'quotes.create', 'attendance.anywhere'], maxDiscount: 5 },
   { name: 'Telecaller', description: 'Calls and qualifies assigned leads', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },
+  ...OPS_ROLES,
+  ...INVENTORY_ROLES,
 ];

@@ -13,7 +13,7 @@ const TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png',
 const MAX_BYTES = 4 * 1024 * 1024;
 
 class UploadDto {
-  @IsIn(['visit', 'closure']) kind: 'visit' | 'closure';
+  @IsIn(['visit', 'closure', 'project', 'claim', 'payment']) kind: 'visit' | 'closure' | 'project' | 'claim' | 'payment';
   /** data:image/jpeg;base64,... (the browser shrinks photos before sending); PDFs only for documents */
   @IsString() @MaxLength(6_000_000) data: string;
 }
@@ -29,8 +29,8 @@ export class FilesController {
   upload(@Auth() auth: AuthContext, @Body() dto: UploadDto) {
     const m = dto.data.match(/^data:([a-z/]+);base64,(.+)$/);
     const ext = m && TYPES[m[1]];
-    if (!m || !ext || (ext === 'pdf' && dto.kind !== 'closure')) {
-      throw new BadRequestException(dto.kind === 'closure' ? 'Send a PDF or a JPEG, PNG or WebP image' : 'Send a JPEG, PNG or WebP image');
+    if (!m || !ext || (ext === 'pdf' && dto.kind === 'visit')) {
+      throw new BadRequestException(dto.kind !== 'visit' ? 'Send a PDF or a JPEG, PNG or WebP image' : 'Send a JPEG, PNG or WebP image');
     }
     const bytes = Buffer.from(m[2], 'base64');
     if (bytes.length > MAX_BYTES) throw new BadRequestException('The file is too big (4 MB at most)');

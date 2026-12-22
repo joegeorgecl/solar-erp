@@ -4,6 +4,7 @@ export type QuoteStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED'
 
 export interface Product {
   id: string;
+  itemId?: string | null;
   name: string;
   sku: string | null;
   category: string | null;

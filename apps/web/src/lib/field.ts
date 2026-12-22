@@ -80,7 +80,7 @@ export function useMyVisits(enabled = true) {
 }
 
 /** Google Maps directions to the site (pinned point if known, else the address). */
-export function directionsLink(l: Visit['lead']) {
+export function directionsLink(l: { siteLat: number | null; siteLng: number | null; address: string | null; city: string | null; name: string }) {
   const dest = l.siteLat != null ? `${l.siteLat},${l.siteLng}` : [l.address, l.city].filter(Boolean).join(', ') || l.name;
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`;
 }
@@ -179,7 +179,7 @@ export async function fileUrl(key: string): Promise<string> {
 }
 
 /** Order documents: PDFs go up as they are (4 MB at most), photos are shrunk first. */
-export async function uploadDocument(file: File): Promise<string> {
+export async function uploadDocument(file: File, kind: 'closure' | 'project' | 'claim' | 'payment' = 'closure'): Promise<string> {
   let data: string;
   if (file.type === 'application/pdf') {
     if (file.size > 4 * 1024 * 1024) throw new Error('The PDF is too big (4 MB at most)');
@@ -192,7 +192,7 @@ export async function uploadDocument(file: File): Promise<string> {
   } else if (file.type.startsWith('image/')) {
     data = await shrinkPhoto(file, 2000, 0.85);
   } else throw new Error('Attach a PDF or a photo');
-  const { key } = await post<{ key: string }>('/files', { kind: 'closure', data });
+  const { key } = await post<{ key: string }>('/files', { kind, data });
   return key;
 }
 

@@ -35,6 +35,20 @@ import ProductsPage from './pages/sales/ProductsPage';
 import NumberingPage from './pages/settings/NumberingPage';
 import VisitsPage from './pages/sales/VisitsPage';
 import MyDayPage from './pages/field/MyDayPage';
+import OpsDashboardPage from './pages/ops/OpsDashboardPage';
+import ProjectsPage from './pages/ops/ProjectsPage';
+import ProjectDetailPage from './pages/ops/ProjectDetailPage';
+import PlannerPage from './pages/ops/PlannerPage';
+import PaymentsPage from './pages/ops/PaymentsPage';
+import ClaimsPage from './pages/ops/ClaimsPage';
+import OpsReportsPage from './pages/ops/OpsReportsPage';
+import OpsSettingsPage from './pages/ops/OpsSettingsPage';
+import ItemsPage, { ItemDetailPage } from './pages/inv/ItemsPage';
+import LedgerPage from './pages/inv/LedgerPage';
+import DispatchPage from './pages/inv/DispatchPage';
+import { PoDetailPage, PoFormPage, PosPage, VendorsPage } from './pages/inv/PurchasePages';
+import { DemandPage, InvDashboardPage, StockAwayPage } from './pages/inv/InvPages';
+import { CostPage, InvReportsPage, InvSettingsPage } from './pages/inv/CostReportsSettings';
 import FieldTeamPage from './pages/field/FieldTeamPage';
 import AttendancePage from './pages/field/AttendancePage';
 import NotificationsPage from './pages/NotificationsPage';
@@ -94,6 +108,29 @@ createRoot(document.getElementById('root')!).render(
               <Route path="sales/products" element={<ProductsPage />} />
               <Route path="tasks" element={<TasksPage />} />
               <Route path="my-day" element={<MyDayPage />} />
+              <Route path="ops" element={<OpsDashboardPage />} />
+              <Route path="inv" element={<InvDashboardPage />} />
+              <Route path="inv/items" element={<ItemsPage />} />
+              <Route path="inv/items/:id" element={<ItemDetailPage />} />
+              <Route path="inv/ledger" element={<LedgerPage />} />
+              <Route path="inv/demand" element={<DemandPage />} />
+              <Route path="inv/pos" element={<PosPage />} />
+              <Route path="inv/pos/new" element={<PoFormPage />} />
+              <Route path="inv/pos/:id" element={<PoDetailPage />} />
+              <Route path="inv/pos/:id/edit" element={<PoFormPage />} />
+              <Route path="inv/vendors" element={<VendorsPage />} />
+              <Route path="inv/dispatch" element={<DispatchPage />} />
+              <Route path="inv/away" element={<StockAwayPage />} />
+              <Route path="inv/cost" element={<CostPage />} />
+              <Route path="inv/reports" element={<InvReportsPage />} />
+              <Route path="inv/settings" element={<InvSettingsPage />} />
+              <Route path="ops/projects" element={<ProjectsPage />} />
+              <Route path="ops/projects/:id" element={<ProjectDetailPage />} />
+              <Route path="ops/planner" element={<PlannerPage />} />
+              <Route path="ops/payments" element={<PaymentsPage />} />
+              <Route path="ops/claims" element={<ClaimsPage />} />
+              <Route path="ops/reports" element={<OpsReportsPage />} />
+              <Route path="ops/settings" element={<OpsSettingsPage />} />
               <Route path="sales/visits" element={<VisitsPage />} />
               <Route path="field/team" element={<FieldTeamPage />} />
               <Route path="sales/field" element={<Navigate to="/field/team" replace />} />

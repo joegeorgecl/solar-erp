@@ -14,6 +14,7 @@ import { ArrayNotEmpty, IsArray, IsEmail, IsIn, IsOptional, IsString, IsUUID, Mi
 import * as bcrypt from 'bcryptjs';
 import { Auth, AuthContext, RequirePermissions } from '../common/auth';
 import { PrismaService, Tx } from '../prisma/prisma.service';
+import { handOverWork, openWork } from '../ops/workflow';
 import { audit, ensureIds } from './helpers';
 
 class CreateUserDto {
@@ -35,6 +36,8 @@ class UpdateUserDto {
   @IsOptional() @IsArray() @IsUUID('4', { each: true }) regionIds?: string[];
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() managerId?: string | null;
   @IsOptional() @IsIn(['ACTIVE', 'DEACTIVATED']) status?: 'ACTIVE' | 'DEACTIVATED';
+  /** With status DEACTIVATED: who takes over their open project work (null leaves it unassigned). Left out, the work stays with them. */
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() handOverTo?: string | null;
 }
 
 class ResetPasswordDto {
@@ -101,6 +104,13 @@ export class UsersController {
     });
   }
 
+  /** Open project work, so the admin can hand it over before deactivating someone. */
+  @Get(':id/open-work')
+  @RequirePermissions('users.manage')
+  openWork(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.prisma.tenant(auth.companyId, (tx) => openWork(tx, id));
+  }
+
   @Patch(':id')
   @RequirePermissions('users.manage')
   update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateUserDto) {
@@ -111,6 +121,9 @@ export class UsersController {
 
       if (dto.status === 'DEACTIVATED' && id === auth.id) throw new ForbiddenException('You cannot deactivate yourself');
       if (dto.status === 'ACTIVE' && current.status !== 'ACTIVE') await this.checkSeat(tx, auth.companyId);
+      if (dto.handOverTo !== undefined && dto.status !== 'DEACTIVATED') throw new BadRequestException('Work is handed over only when deactivating someone');
+      if (dto.handOverTo === id) throw new BadRequestException('Pick someone else to take over');
+      if (dto.handOverTo && !(await tx.user.count({ where: { id: dto.handOverTo, status: 'ACTIVE' } }))) throw new BadRequestException('The person taking over must be an active user');
 
       // Never leave the company without an active Admin.
       const wasAdmin = current.roles.some((r) => r.role.isSystem);
@@ -137,7 +150,8 @@ export class UsersController {
         },
         select: userSelect,
       });
-      await audit(tx, auth, dto.status && dto.status !== current.status ? `user.${dto.status.toLowerCase()}` : 'user.update', 'user', id);
+      const moved = dto.handOverTo !== undefined ? await handOverWork(tx, cid, auth.id, id, dto.handOverTo) : undefined;
+      await audit(tx, auth, dto.status && dto.status !== current.status ? `user.${dto.status.toLowerCase()}` : 'user.update', 'user', id, moved && { handOverTo: dto.handOverTo, ...moved });
       return flat(u);
     });
   }

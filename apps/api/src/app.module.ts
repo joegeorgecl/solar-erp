@@ -23,13 +23,21 @@ import { ApprovalsController, QuotesController } from './sales/quotes.controller
 import { VisitsController } from './sales/visits.controller';
 import { AttendanceController } from './company/attendance.controller';
 import { FilesController } from './common/files.controller';
+import { ProjectsController } from './ops/projects.controller';
+import { TemplatesController } from './ops/templates.controller';
+import { MoneyController } from './ops/money.controller';
+import { OpsReportsController } from './ops/ops-reports.controller';
+import { ItemsController } from './inventory/items.controller';
+import { StockController } from './inventory/stock.controller';
+import { PoController } from './inventory/po.controller';
+import { MaterialsController } from './inventory/materials.controller';
 
 @Module({
   imports: [
     PrismaModule,
     JwtModule.register({ global: true, secret: process.env.JWT_SECRET }),
   ],
-  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, PriceBooksController, QuotesController, ApprovalsController, OrdersController, PerformanceController, TargetsController, IncentivesController, VisitsController, AttendanceController, FilesController, NotificationsController],
+  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, PriceBooksController, QuotesController, ApprovalsController, OrdersController, PerformanceController, TargetsController, IncentivesController, VisitsController, AttendanceController, FilesController, NotificationsController, ProjectsController, TemplatesController, MoneyController, OpsReportsController, ItemsController, StockController, PoController, MaterialsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }], // every route needs login unless marked @Public()
 })
 export class AppModule {}

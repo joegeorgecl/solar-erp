@@ -23,6 +23,7 @@ class ProductDto {
   @IsOptional() @nullable() @IsString() @MaxLength(40) systemType?: string | null;
   @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) capacityKw?: number | null;
   @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @nullable() @IsUUID() itemId?: string | null; // the stock item this product draws (inventory)
 }
 
 class ProductQuery {
@@ -72,7 +73,7 @@ export class ProductsController {
   @RequirePermissions('products.manage')
   create(@Auth() auth: AuthContext, @Body() dto: ProductDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
-      const p = await tx.product.create({ data: { companyId: auth.companyId, ...this.clean(dto) } as Prisma.ProductUncheckedCreateInput });
+      const p = await tx.product.create({ data: { companyId: auth.companyId, ...(await this.checked(tx, dto)) } as Prisma.ProductUncheckedCreateInput });
       await audit(tx, auth, 'product.create', 'product', p.id, { name: p.name });
       // A new product joins the price book in force today at its own price.
       const book = await currentBook(tx, auth.timezone);
@@ -86,7 +87,7 @@ export class ProductsController {
   update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ProductDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const before = await tx.product.findUniqueOrThrow({ where: { id } });
-      const p = await tx.product.update({ where: { id }, data: this.clean(dto) });
+      const p = await tx.product.update({ where: { id }, data: (await this.checked(tx, dto)) });
       // Changing the price here changes it in today's price book too, so the two never disagree.
       if (before.price.toNumber() !== dto.price) {
         const book = await currentBook(tx, auth.timezone);
@@ -101,6 +102,11 @@ export class ProductsController {
       await audit(tx, auth, 'product.update', 'product', id, { name: p.name, price: dto.price });
       return plain(p);
     });
+  }
+
+  private async checked(tx: Tx, dto: ProductDto) {
+    if (dto.itemId && !(await tx.item.findUnique({ where: { id: dto.itemId } }))) throw new BadRequestException('Unknown stock item');
+    return this.clean(dto);
   }
 
   private clean(dto: ProductDto) {
@@ -118,6 +124,7 @@ export class ProductsController {
       ...(dto.systemType !== undefined && { systemType: t(dto.systemType) }),
       ...(dto.capacityKw !== undefined && { capacityKw: dto.capacityKw }),
       ...(dto.active !== undefined && { active: dto.active }),
+      ...(dto.itemId !== undefined && { itemId: dto.itemId }),
     };
   }
 }

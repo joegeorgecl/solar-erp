@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowLeft, FileText, ArrowRightLeft, CheckCircle2, Circle, FilePenLine, Mail, MapPin, MessageCircle, PencilLine, Phone, PhoneCall, Plus, StickyNote, Trash2, UserRound, Footprints, Sparkles, Handshake, Hourglass, Paperclip, X,
+  AlertTriangle, ArrowLeft, FileText, ArrowRightLeft, CheckCircle2, Circle, FilePenLine, Mail, MapPin, MessageCircle, PencilLine, Phone, PhoneCall, Plus, StickyNote, Trash2, UserRound, Footprints, Sparkles, Handshake, Hourglass, Paperclip, X, Briefcase,
 } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, Select, Spinner, cx, fmtDate, inr, useToast } from '../../components/ui';
 import { del, get, patch, post } from '../../lib/api';
@@ -11,6 +11,8 @@ import { CALL_OUTCOMES, followUpLabel, fromLocalInput, showCustom, stageColor, t
 import { mapLink, openFile, uploadDocument } from '../../lib/field';
 import { ScheduleVisitModal, startCall, VisitDetailModal, VisitStatusBadge } from '../../components/field';
 import { STATUS, money } from '../../lib/quotes';
+import { PROJECT_STATUS } from '../../lib/ops';
+import { NewProjectModal } from '../ops/ProjectsPage';
 import LeadForm from './LeadForm';
 import { IntentBadge, StageBadge } from './LeadsPage';
 
@@ -24,6 +26,7 @@ export default function LeadDetailPage() {
   const { data: meta } = useSalesMeta();
   const lead = useQuery({ queryKey: ['lead', id], queryFn: () => get<LeadDetail>(`/sales/leads/${id}`) });
   const [editing, setEditing] = useState(false);
+  const [startingProject, setStartingProject] = useState(false);
   const [lostFor, setLostFor] = useState<string | null>(null);
   const [lostReason, setLostReason] = useState('');
   const [closing, setClosing] = useState(false);
@@ -105,6 +108,18 @@ export default function LeadDetailPage() {
           );
         })}
       </div>
+
+      {l.stage.kind === 'WON' && me?.modules?.includes('operations') && (l.project || can('projects.manage')) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          <Briefcase className="size-4 shrink-0" />
+          {l.project ? (
+            <span className="flex-1">Handed over to operations as project <Link to={`/ops/projects/${l.project.id}`} className="font-medium underline">{l.project.code}</Link> <Badge color={PROJECT_STATUS[l.project.status].color}>{PROJECT_STATUS[l.project.status].label}</Badge></span>
+          ) : (
+            <><span className="flex-1">This order has no project yet.</span><Button onClick={() => setStartingProject(true)}>Start project</Button></>
+          )}
+        </div>
+      )}
+      {startingProject && <NewProjectModal leadId={l.id} onClose={() => setStartingProject(false)} />}
 
       {l.closurePending && (
         <div className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
