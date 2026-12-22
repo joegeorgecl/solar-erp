@@ -12,7 +12,22 @@ export interface Product {
   price: number;
   taxRate: number;
   hsn: string | null;
+  segment: string | null;
+  systemType: string | null;
+  capacityKw: number | null;
   active: boolean;
+  listPrice: number; // from the price book in force today (or the product's own price)
+  floorPrice: number | null;
+}
+
+export interface PriceBook {
+  id: string;
+  name: string;
+  validFrom: string;
+  validTo: string | null;
+  status: 'DRAFT' | 'ACTIVE' | 'ARCHIVED';
+  itemCount: number;
+  current: boolean;
 }
 
 export interface QuoteItem {
@@ -47,13 +62,18 @@ export interface Approval {
   type: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   note: string | null;
-  data: { discountPct: number; limit: number; total: number };
+  data: {
+    discountPct?: number; limit?: number; total?: number; belowFloor?: { name: string; price: number; floor: number }[];
+    documents?: { name: string; key: string }[]; value?: number | null; kw?: number | null; quoteNumber?: string | null;
+  };
+  canDecide?: boolean;
+  lead: { id: string; code: string; name: string; phone: string; city: string | null } | null;
   createdAt: string;
   decidedAt: string | null;
   decisionNote: string | null;
   requestedBy: Ref;
   decidedBy: Ref | null;
-  quote: { id: string; number: string; total: number; discountPct: number; discountAmount: number; lead: { id: string; code: string; name: string } } | null;
+  quote: { id: string; number: string; total: number; discountPct: number; discountAmount: number; capacityKw: number | null; lead: { id: string; code: string; name: string } } | null;
 }
 
 export interface Quote extends Omit<QuoteSummary, 'lead' | 'createdBy'> {

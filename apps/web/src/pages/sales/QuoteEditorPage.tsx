@@ -66,6 +66,13 @@ export default function QuoteEditorPage() {
   const d = num(discount);
   const totals = computeTotals(parsed.map((p) => ({ qty: p.qty || 0, unitPrice: p.unitPrice || 0, taxRate: p.taxRate || 0 })), Number.isFinite(d) ? d : 0);
   const overLimit = limit.data && Number.isFinite(d) && d > limit.data.limit;
+  // Floor prices and kW come from the price book in force today. Approvers (no limit) may go below floor.
+  const byProduct = new Map(products.data?.items.map((p) => [p.id, p]));
+  const net = (i: number) => Math.round((parsed[i].unitPrice || 0) * (1 - (Number.isFinite(d) ? d : 0) / 100) * 100) / 100;
+  const floorOf = (l: Line) => (l.productId ? byProduct.get(l.productId)?.floorPrice ?? null : null);
+  const belowFloor = lines.filter((l, i) => { const f = floorOf(l); return f != null && net(i) < f; });
+  const floorNeedsApproval = belowFloor.length > 0 && (limit.data?.limit ?? 0) < 100;
+  const kw = lines.reduce((sum, l, i) => sum + (l.productId ? (byProduct.get(l.productId)?.capacityKw ?? 0) * (parsed[i].qty || 0) : 0), 0);
 
   const problems: string[] = [];
   if (!lead) problems.push('Pick the lead this quote is for');
@@ -104,7 +111,7 @@ export default function QuoteEditorPage() {
 
   const setLine = (key: number, patchL: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patchL } : l)));
   const addProduct = (p: Product) =>
-    setLines((ls) => [...ls, { key: keySeq++, productId: p.id, name: p.name, description: p.description, hsn: p.hsn, qty: '1', unit: p.unit, unitPrice: String(p.price), taxRate: String(p.taxRate) }]);
+    setLines((ls) => [...ls, { key: keySeq++, productId: p.id, name: p.name, description: p.description, hsn: p.hsn, qty: '1', unit: p.unit, unitPrice: String(p.listPrice ?? p.price), taxRate: String(p.taxRate) }]);
 
   if ((editing && !existing.data) || (!editing && !settings.data) || !limit.data) return existing.isError ? <ErrorText error={existing.error} /> : <Spinner />;
   if (editing && existing.data && !existing.data.canEdit) {
@@ -179,7 +186,10 @@ export default function QuoteEditorPage() {
                   <td className="px-2 py-2"><Input aria-label={`Line ${i + 1} HSN`} value={l.hsn ?? ''} onChange={(e) => setLine(l.key, { hsn: e.target.value })} /></td>
                   <td className="px-2 py-2"><Input aria-label={`Line ${i + 1} quantity`} inputMode="decimal" className="text-right" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value })} /></td>
                   <td className="px-2 py-2"><Input aria-label={`Line ${i + 1} unit`} value={l.unit} onChange={(e) => setLine(l.key, { unit: e.target.value })} /></td>
-                  <td className="px-2 py-2"><Input aria-label={`Line ${i + 1} rate`} inputMode="decimal" className="text-right" value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value })} /></td>
+                  <td className="px-2 py-2">
+                    <Input aria-label={`Line ${i + 1} rate`} inputMode="decimal" className={cx('text-right', belowFloor.includes(l) && 'border-amber-400')} value={l.unitPrice} onChange={(e) => setLine(l.key, { unitPrice: e.target.value })} />
+                    {belowFloor.includes(l) && <p className="mt-1 text-right text-xs text-amber-700">Below floor {money(floorOf(l)!)}</p>}
+                  </td>
                   <td className="px-2 py-2"><Input aria-label={`Line ${i + 1} GST`} inputMode="decimal" className="text-right" value={l.taxRate} onChange={(e) => setLine(l.key, { taxRate: e.target.value })} /></td>
                   <td className="px-2 py-2 pt-4 text-right tabular-nums">{money(Math.round(amt * 100) / 100)}</td>
                   <td className="px-2 py-2 pt-3">
@@ -198,6 +208,7 @@ export default function QuoteEditorPage() {
               {d > 0 && <tr><td className="py-0.5 text-slate-600">Discount ({d}%)</td><td className="text-right">− {money(totals.discountAmount)}</td></tr>}
               {totals.byRate.map(([rate, tax]) => <tr key={rate}><td className="py-0.5 text-slate-600">GST {rate}%</td><td className="text-right">{money(tax)}</td></tr>)}
               <tr className="border-t border-slate-300 text-base font-semibold"><td className="pt-2">Total</td><td className="pt-2 text-right">{money(totals.total)}</td></tr>
+              {kw > 0 && <tr><td className="pt-1 text-slate-500">System size</td><td className="pt-1 text-right text-slate-500">{Math.round(kw * 1000) / 1000} kW</td></tr>}
             </tbody>
           </table>
         </div>
@@ -216,6 +227,9 @@ export default function QuoteEditorPage() {
           </div>
           {overLimit && (
             <span className="flex items-center gap-1.5 text-sm text-amber-800"><AlertTriangle className="size-4" />{d}% is above your {limit.data.limit}% limit. You'll need approval before sending.</span>
+          )}
+          {!overLimit && floorNeedsApproval && (
+            <span className="flex items-center gap-1.5 text-sm text-amber-800"><AlertTriangle className="size-4" />{belowFloor.length} item{belowFloor.length > 1 ? 's are' : ' is'} below the floor price. You'll need approval before sending.</span>
           )}
           <div className="ml-auto flex items-center gap-3">
             {save.isError && <ErrorText error={save.error} />}
@@ -274,7 +288,7 @@ function ProductPicker({ products, onPick }: { products: Product[]; onPick: (p: 
               {list.map((p) => (
                 <button key={p.id} className="flex w-full items-baseline justify-between gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50" onClick={() => { onPick(p); setOpen(false); setQ(''); }}>
                   <span><span className="font-medium">{p.name}</span>{p.category && <span className="text-xs text-slate-500"> · {p.category}</span>}</span>
-                  <span className="whitespace-nowrap tabular-nums text-slate-600">{money(p.price)}</span>
+                  <span className="whitespace-nowrap tabular-nums text-slate-600">{money(p.listPrice ?? p.price)}</span>
                 </button>
               ))}
               {!list.length && (

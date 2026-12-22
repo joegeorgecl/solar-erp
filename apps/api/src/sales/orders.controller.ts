@@ -1,0 +1,139 @@
+import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { Quote } from '@prisma/client';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
+import { plain } from '../common/decimal';
+import { ownsKey } from '../common/files.controller';
+import { notify, usersWithPermission } from '../common/notify';
+import { PrismaService, Tx } from '../prisma/prisma.service';
+import { leadScope } from './scope';
+
+class DocDto {
+  @IsString() @MinLength(1) @MaxLength(120) name: string;
+  @IsString() @MaxLength(200) key: string;
+}
+
+class CloseOrderDto {
+  @IsOptional() @IsUUID() quoteId?: string;
+  @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => DocDto) documents: DocDto[];
+  @IsOptional() @IsString() @MaxLength(2000) note?: string;
+}
+
+class ClosureSettingsDto {
+  @IsOptional() @IsBoolean() closureApproval?: boolean;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(120, { each: true }) closureDocs?: string[];
+}
+
+const inr = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+
+/**
+ * Moves a lead to the first "won" stage and records what was sold (value and kW from the quote).
+ * Used by Close order, by an approved closure and by "accept quote and mark won".
+ */
+export async function winLead(tx: Tx, companyId: string, actorId: string, leadId: string, quote: Pick<Quote, 'total' | 'capacityKw'> | null) {
+  const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId }, include: { stage: true } });
+  const won = await tx.leadStage.findFirst({ where: { kind: 'WON' }, orderBy: { sortOrder: 'asc' } });
+  if (!won) throw new BadRequestException('There is no "won" stage. Add one in Sales settings.');
+  await tx.lead.update({
+    where: { id: leadId },
+    data: {
+      stageId: won.id, closedAt: new Date(), nextFollowUpAt: null, lostReason: null, closurePending: false, lastActivityAt: new Date(),
+      ...(quote && { estimatedValue: Math.round(quote.total.toNumber()), wonKw: quote.capacityKw }),
+    },
+  });
+  if (lead.stageId !== won.id) {
+    await tx.leadActivity.create({ data: { companyId, leadId, userId: actorId, type: 'STAGE', data: { from: lead.stage.name, to: won.name } } });
+  }
+}
+
+@RequireModule('sales')
+@Controller('sales')
+export class OrdersController {
+  constructor(private prisma: PrismaService) {}
+
+  @Get('closure-settings')
+  settings(@Auth() auth: AuthContext) {
+    return this.prisma.tenant(auth.companyId, (tx) =>
+      tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true } }),
+    );
+  }
+
+  /** companies is read-only for the app role, so this write uses the owner connection, scoped to the caller's company. */
+  @Patch('closure-settings')
+  @RequirePermissions('sales.settings')
+  updateSettings(@Auth() auth: AuthContext, @Body() dto: ClosureSettingsDto) {
+    return this.prisma.admin.company.update({
+      where: { id: auth.companyId },
+      data: {
+        closureApproval: dto.closureApproval,
+        closureDocs: dto.closureDocs && [...new Set(dto.closureDocs.map((d) => d.trim()).filter(Boolean))],
+      },
+      select: { closureApproval: true, closureDocs: true },
+    });
+  }
+
+  /**
+   * The customer has agreed: close the order. With approval switched on this sends the documents to an approver
+   * and the lead becomes "won" only when they say yes; otherwise it is won at once.
+   */
+  @Post('leads/:id/close-order')
+  @RequirePermissions('leads.edit')
+  close(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CloseOrderDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const lead = await tx.lead.findFirst({ where: { AND: [await leadScope(tx, auth), { id }] }, include: { stage: true } });
+      if (!lead) throw new NotFoundException('Lead not found');
+      if (lead.stage.kind === 'WON') throw new BadRequestException('This order is already closed');
+      if (lead.closurePending) throw new BadRequestException('This order is already waiting for approval');
+      const company = await tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true } });
+
+      for (const d of dto.documents) {
+        if (!ownsKey(auth.companyId, d.key) || !d.key.includes('/closure/')) throw new BadRequestException(`Unknown file for "${d.name}"`);
+      }
+      if (company.closureApproval) {
+        const missing = company.closureDocs.filter((n) => !dto.documents.some((d) => d.name === n));
+        if (missing.length) throw new BadRequestException(`Attach: ${missing.join(', ')}`);
+      }
+
+      let quote: Quote | null = null;
+      if (dto.quoteId) {
+        quote = await tx.quote.findFirst({ where: { id: dto.quoteId, leadId: id } });
+        if (!quote) throw new BadRequestException('That quote is not on this lead');
+        if (quote.status === 'DECLINED' || quote.status === 'REJECTED' || quote.status === 'PENDING_APPROVAL') {
+          throw new BadRequestException(`Quote ${quote.number} is ${quote.status.toLowerCase().replace('_', ' ')} and cannot be the order`);
+        }
+        if (quote.approvalRequired && !['APPROVED', 'SENT', 'ACCEPTED'].includes(quote.status)) {
+          throw new BadRequestException(`Quote ${quote.number} needs approval first`);
+        }
+        if (quote.status !== 'ACCEPTED') {
+          quote = await tx.quote.update({ where: { id: quote.id }, data: { status: 'ACCEPTED', decidedAt: new Date() } });
+        }
+      }
+      const value = quote ? quote.total.toNumber() : lead.estimatedValue ?? 0;
+      const docs = dto.documents.map((d) => ({ name: d.name.trim(), key: d.key }));
+
+      if (!company.closureApproval) {
+        await winLead(tx, auth.companyId, auth.id, id, quote);
+        await this.log(tx, auth, id, `Order closed${quote ? ` on ${quote.number}` : ''}: ${inr(value)}`, { quoteId: quote?.id, documents: docs, event: 'order_closed' });
+        return { pending: false };
+      }
+
+      const req = await tx.approvalRequest.create({
+        data: {
+          companyId: auth.companyId, type: 'ORDER_CLOSURE', leadId: id, quoteId: quote?.id ?? null, requestedById: auth.id, note: dto.note?.trim() || null,
+          data: { documents: docs, value, kw: quote?.capacityKw?.toNumber() ?? null, quoteNumber: quote?.number ?? null },
+        },
+      });
+      await tx.lead.update({ where: { id }, data: { closurePending: true, lastActivityAt: new Date() } });
+      await this.log(tx, auth, id, `Order closure sent for approval${quote ? ` (${quote.number}, ${inr(value)})` : ''}`, { quoteId: quote?.id, documents: docs, event: 'closure_requested', approvalId: req.id });
+      await notify(tx, auth.companyId, auth.id, await usersWithPermission(tx, 'orders.approve'), {
+        kind: 'approval_requested', title: `Order closure to approve: ${lead.code} ${lead.name}`, body: `${inr(value)} · from ${auth.name}`, link: '/sales/approvals',
+      });
+      return plain({ pending: true, approvalId: req.id });
+    });
+  }
+
+  private log(tx: Tx, auth: AuthContext, leadId: string, remark: string, data: object) {
+    return tx.leadActivity.create({ data: { companyId: auth.companyId, leadId, userId: auth.id, type: 'QUOTE', remark, data } });
+  }
+}

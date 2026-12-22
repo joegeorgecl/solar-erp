@@ -32,3 +32,22 @@ export function todayRange(tz: string, at = new Date()) {
 export function dayKey(tz: string, at: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
 }
+
+/** "2026-12": the calendar month of a moment in zone `tz`. */
+export function monthKey(tz: string, at: Date): string {
+  return dayKey(tz, at).slice(0, 7);
+}
+
+/** Start of a calendar month ("2026-12") and of the next one, in zone `tz`. */
+export function monthRange(tz: string, month: string) {
+  const [y, m] = month.split('-').map(Number);
+  return { start: startOfDay(tz, new Date(Date.UTC(y, m - 1, 1, 12))), end: startOfDay(tz, new Date(Date.UTC(y, m, 1, 12))) };
+}
+
+/** The 12 months of an Indian financial year (April to March) that starts in `fy`. */
+export function fyMonths(fy: number): string[] {
+  return Array.from({ length: 12 }, (_, i) => {
+    const m = 4 + i;
+    return `${m > 12 ? fy + 1 : fy}-${String(((m - 1) % 12) + 1).padStart(2, '0')}`;
+  });
+}

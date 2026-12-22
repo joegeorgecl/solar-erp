@@ -1,0 +1,157 @@
+# Page map and business flow
+
+Our own design for every page, grouped by module, and the order work flows
+between them. Written after a read-only scan of all 63 pages of the
+reference software (22 Dec 2026). Names and layouts are ours; the aim is a
+correct flow, not a copy.
+
+Status: ✅ built · 🔶 built, needs upgrade · ⬜ to build
+
+---
+
+## 1. The flow in one picture
+
+```
+            ┌──────────── SALES ────────────┐
+ Lead in →  Call / WhatsApp → Visit + survey → Quote → Discount approval
+ (form, ads,                                         │
+  import)                                            ▼
+                                     Order won + closure documents approved
+                                                     │  (handoff)
+            ┌──────────────── PROJECT (Operations) ──▼───────────────────┐
+            │ Track A: Work            Track B: Docs & finance           │
+            │  Material list            Advance payment                  │
+            │  Confirm list             Utility / govt applications      │
+            │  Pack & dispatch ◄─waits─ Material payment                 │
+            │  Installation             Completion file                  │
+            │  QC / commissioning ──►   Meter change, final payment,     │
+            │                           subsidy                          │
+            └──────────────────────────┬─────────────────────────────────┘
+                 ▲ stock, PO, dispatch │ completed
+            INVENTORY                  ▼
+                                AMC & SERVICE (contracts, tickets, complaints)
+
+ Across all modules: My day (phone), Field team map, Attendance, Tasks,
+ Approvals, Notifications, WhatsApp inbox, Payouts to technicians.
+```
+
+Key rules found in the reference:
+
+- A project is **created from a workflow template** when an order is won.
+  Steps run in **two tracks at once** and a step can **wait on a step in the
+  other track** (for example, dispatch waits for the material payment).
+- Each step has an **owner, a due date and a "late" flag**; the coordinator
+  plans who goes where tomorrow.
+- **Inventory serves projects**: the project's bill of materials (BOQ)
+  reserves stock, shortages become purchase orders, and stock is dispatched
+  to the site. Leftover stock at sites is tracked until it is returned.
+- **Field tracking covers all field staff** (sales, technicians, project
+  staff), so it is a company-wide page, not a Sales page.
+- After completion a project moves to **AMC & service**.
+
+Our version keeps the step names in **templates the client edits**, so a
+non-solar company can use the same flow with its own steps.
+
+---
+
+## 2. Menu by module
+
+### Everyone (top of the menu)
+| Page | What it is for | Status |
+|---|---|---|
+| Home | Module tiles and today's counts | ✅ |
+| My day (phone) | Start/end day, today's visits and jobs, check in/out | ✅ (jobs come with Operations) |
+| Tasks | My tasks, due today, overdue | ✅ |
+| Notifications | Bell: assignments, approvals, decisions | ✅ (overdue reminders later) |
+
+### Sales
+| Page | What it is for | Status |
+|---|---|---|
+| Sales dashboard | Funnel, conversion, sales cycle | ✅ |
+| Lead centre | Table + board by stage, filters, import, distribution report | ✅ |
+| Lead detail | Timeline, calls, visits, quotes, custom fields | ✅ |
+| Monitoring | Telecalling: pending calls, attempts, connected, qualified; same for executives' calls and visits | ✅ |
+| Visits | Unassigned / upcoming / closed; calendar view | ✅ |
+| Quotes / proposals | Quote editor, PDF, list | ✅ |
+| Approvals | Discount and below-floor requests; order closures with documents | ✅ |
+| Leaderboard | Rank telecallers and executives (calls, connections, qualified, conversion) by day/week/month/year | ✅ |
+| Targets | Target vs achieved: company, state, region, person; year/quarter/month; by segment | ✅ (no state level yet) |
+| Incentives | Monthly incentive per person from slab policies; self and team revenue | ✅ |
+| *Settings:* stages, sources, assignment rules, custom fields | | ✅ |
+| *Settings:* price book | Dated versions; per item: segment, type, capacity (kW), list / floor price | ✅ (no separate base price) |
+| *Settings:* target setup, incentive policies | | ✅ |
+| *Settings:* survey form templates | | ⬜ |
+
+### Field & people (shared by Sales, Operations and HR)
+| Page | What it is for | Status |
+|---|---|---|
+| Field team | Live map + list of **all** field staff, routes, region filter, CSV | 🔶 move out of Sales |
+| Attendance | Daily view, register, export | ✅ |
+| Corrections | Staff ask to fix a missed check-in; manager approves | ⬜ |
+| *Settings:* work locations, late mark | | ✅ |
+| *Settings:* route tracking (who is tracked), holidays, weekly offs, pay period, attendance policies | | ⬜ |
+
+### Operations (projects)
+| Page | What it is for | Status |
+|---|---|---|
+| Operations dashboard | Active, ongoing, delayed projects; pending approvals | ⬜ |
+| Project pipeline | All projects by step; filters; CSV | ⬜ |
+| Project detail | Tabs: overview, progress (two tracks), site record, team, issues, documents, materials, payments | ⬜ |
+| Planner (coordinator) | Who goes where tomorrow; workforce availability; steps needing attention | ⬜ |
+| Customer payments | Payments logged by staff, waiting for accounts to confirm | ⬜ |
+| Team & KPI | Project managers, technicians: on-time steps, active / completed jobs | ⬜ |
+| Payouts & claims | Subcontractor claims, technician expenses, advances, earnings → approval | ⬜ |
+| Reports | Pipeline, most delayed, advances issued vs used, quality | ⬜ |
+| *Settings:* workflow templates, BOQ / work-order / QC / document templates, document checklist | | ⬜ |
+
+### Inventory & purchase (separate module)
+| Page | What it is for | Status |
+|---|---|---|
+| Inventory dashboard | Low stock, open POs, today's movements | ⬜ |
+| Items (SKU master) | Item, brand, category, unit, average cost, min / reorder level | ⬜ |
+| Stock ledger | Every movement in/out, manual adjustment, returns | ⬜ |
+| Demand planning | Forecast from projects vs free stock vs on order → to purchase | ⬜ |
+| Purchase orders | Draft → approval → ordered → received (partial) | ⬜ |
+| Vendors | Supplier directory | ⬜ |
+| BOQ & dispatch | Pack materials for each project, ready / in transit / delivered | ⬜ |
+| Deliveries | Delivery routes and courier, failed drops | ⬜ |
+| Stock away | Stock with staff, at sites, damaged, returns to check | ⬜ |
+| Project cost | Material cost per project | ⬜ |
+| Reports | Stock summary, movement, purchase, consumption, scrap | ⬜ |
+| *Settings:* warehouses, field stock, couriers, vehicles, drivers, return reasons | | ⬜ |
+
+### AMC & service
+| Page | What it is for | Status |
+|---|---|---|
+| Completed projects | AMC active / expiring / none | ⬜ |
+| AMC contracts | Packages, start on completion, renewals | ⬜ |
+| Tickets | Planned service visits: open, unassigned, overdue | ⬜ |
+| Complaints | Customer complaints, repeat issues | ⬜ |
+
+### HR
+| Page | What it is for | Status |
+|---|---|---|
+| Employees & departments | Code, department, manager, joining date | ⬜ (users exist) |
+| Attendance, corrections | Shared with "Field & people" | ✅ / ⬜ |
+
+### WhatsApp & integrations
+| Page | What it is for | Status |
+|---|---|---|
+| WhatsApp inbox | Conversations by queue, unassigned, overdue, linked to lead/project | ⬜ |
+| Templates, automations, contacts | | ⬜ |
+| Meta lead ads, accounting export | | ⬜ |
+
+---
+
+## 3. Corrected build order
+
+| Phase | Scope | Result |
+|---|---|---|
+| 1–4 | Platform, Sales CRM, quotes, field sales | ✅ done |
+| 4.1 | Move Field team out of Sales into "Field & people"; notifications bell | ✅ done |
+| 5 | Price book upgrade, leaderboard, targets, incentives, monitoring page, visit calendar, order-closure approval | ✅ done |
+| 6 | Workflow templates, projects with two tracks, planner, customer payments, payouts & claims, ops KPI and reports, technician jobs in My day | Operations |
+| 7 | Items, warehouses, ledger, BOQ, demand planning, POs, vendors, dispatch & delivery, stock away, project cost | Inventory |
+| 8 | AMC contracts, tickets, complaints | After-sales |
+| 9 | Employees, corrections, holidays, weekly offs, pay period | HR |
+| 10 | WhatsApp inbox and automations, Meta lead ads, accounting | Integrations |

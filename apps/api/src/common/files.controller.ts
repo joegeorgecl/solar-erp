@@ -9,18 +9,18 @@ import { Auth, AuthContext } from './auth';
 /** Where uploaded files live. On the VPS point UPLOAD_DIR at a backed-up disk (or swap this for S3 later). */
 export const UPLOAD_DIR = resolve(process.env.UPLOAD_DIR ?? resolve(__dirname, '../../../../.data/uploads'));
 
-const TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' };
 const MAX_BYTES = 4 * 1024 * 1024;
 
 class UploadDto {
-  @IsIn(['visit']) kind: 'visit';
-  /** data:image/jpeg;base64,... (the browser shrinks photos before sending) */
+  @IsIn(['visit', 'closure']) kind: 'visit' | 'closure';
+  /** data:image/jpeg;base64,... (the browser shrinks photos before sending); PDFs only for documents */
   @IsString() @MaxLength(6_000_000) data: string;
 }
 
 /** A key is "<companyId>/<kind>/<yyyy-mm>/<uuid>.<ext>"; true if it is a well-formed key of this company. */
 export function ownsKey(companyId: string, key: string) {
-  return new RegExp(`^${companyId}/[a-z]+/\\d{4}-\\d{2}/[0-9a-f-]{36}\\.(jpg|png|webp)$`).test(key);
+  return new RegExp(`^${companyId}/[a-z]+/\\d{4}-\\d{2}/[0-9a-f-]{36}\\.(jpg|png|webp|pdf)$`).test(key);
 }
 
 @Controller('files')
@@ -29,9 +29,12 @@ export class FilesController {
   upload(@Auth() auth: AuthContext, @Body() dto: UploadDto) {
     const m = dto.data.match(/^data:([a-z/]+);base64,(.+)$/);
     const ext = m && TYPES[m[1]];
-    if (!m || !ext) throw new BadRequestException('Send a JPEG, PNG or WebP image');
+    if (!m || !ext || (ext === 'pdf' && dto.kind !== 'closure')) {
+      throw new BadRequestException(dto.kind === 'closure' ? 'Send a PDF or a JPEG, PNG or WebP image' : 'Send a JPEG, PNG or WebP image');
+    }
     const bytes = Buffer.from(m[2], 'base64');
-    if (bytes.length > MAX_BYTES) throw new BadRequestException('The photo is too big (4 MB at most)');
+    if (bytes.length > MAX_BYTES) throw new BadRequestException('The file is too big (4 MB at most)');
+    if (ext === 'pdf' && bytes.subarray(0, 5).toString() !== '%PDF-') throw new BadRequestException('That file is not a PDF');
     const key = `${auth.companyId}/${dto.kind}/${new Date().toISOString().slice(0, 7)}/${randomUUID()}.${ext}`;
     const path = resolve(UPLOAD_DIR, key);
     mkdirSync(dirname(path), { recursive: true });

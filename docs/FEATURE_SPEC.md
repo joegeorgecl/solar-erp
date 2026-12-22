@@ -161,14 +161,8 @@ Architecture decision: **one shared PostgreSQL database**, every row tagged with
 
 ## Build phases
 
-| Phase | Scope | Result |
-|---|---|---|
-| 1 | Platform (companies, plans, limits) + login, users, teams, regions, roles/permissions, settings shell | You can create client companies and their users log in |
-| 2 | Lead centre, sources, assignment rules, import, tasks, notifications, sales dashboard | A sellable basic CRM |
-| 3 | Custom fields, price books, quotes, proposal PDFs, approvals, document numbering | Quote-to-order |
-| 4 | Mobile app: visits, GPS, call logging, attendance | Field sales |
-| 5 | Projects, workflow templates, payments, expenses | Operations |
-| 6 | Inventory and purchase | ERP |
-| 7 | AMC/service, WhatsApp, Meta, accounting, HR | Full suite |
+Phases 1–4 (platform, Sales CRM, quote-to-order, field sales) are done.
+The corrected order from phase 4.1 onwards, and the page-by-page map of
+every module, is in [PAGE_MAP.md](PAGE_MAP.md).
 
-Stack: React + TypeScript (Vite, Tailwind, shadcn/ui) · NestJS · PostgreSQL + Prisma (RLS) · Redis + BullMQ · S3-compatible storage · React Native (mobile).
+Stack: React + TypeScript (Vite, Tailwind, shadcn/ui) · NestJS · PostgreSQL + Prisma (RLS) · Redis + BullMQ · S3-compatible storage · installable web app (mobile).

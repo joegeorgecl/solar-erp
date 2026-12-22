@@ -226,7 +226,10 @@ export class AttendanceController {
       const { start, end } = todayRange(auth.timezone);
       const userWhere: Prisma.UserWhereInput = { status: 'ACTIVE', ...(ids && { id: { in: ids } }) };
       const [users, days, pings, visits] = await Promise.all([
-        tx.user.findMany({ where: userWhere, select: { id: true, name: true, phone: true }, orderBy: { name: 'asc' } }),
+        tx.user.findMany({
+          where: userWhere, orderBy: { name: 'asc' },
+          select: { id: true, name: true, phone: true, roles: { select: { role: { select: { name: true } } } }, regions: { select: { region: { select: { id: true, name: true } } } } },
+        }),
         tx.attendanceDay.findMany({ where: { date: asDate(dayKey(auth.timezone, new Date())), user: userWhere } }),
         tx.locationPing.findMany({ where: { at: { gte: start, lt: end }, user: userWhere }, orderBy: { at: 'asc' }, select: { userId: true, at: true, lat: true, lng: true, accuracy: true } }),
         tx.visit.findMany({
@@ -241,7 +244,7 @@ export class AttendanceController {
         const vs = visits.filter((v) => v.assignedToId === u.id);
         const current = vs.find((v) => v.status === 'CHECKED_IN');
         return {
-          user: u,
+          user: { id: u.id, name: u.name, phone: u.phone, role: u.roles.map((r) => r.role.name).join(', '), regions: u.regions.map((r) => r.region) },
           status: !day ? 'NOT_STARTED' : day.outAt ? 'DAY_ENDED' : current ? 'ON_VISIT' : 'ON_DUTY',
           inAt: day?.inAt ?? null,
           outAt: day?.outAt ?? null,

@@ -4,6 +4,7 @@ import { IsDateString, IsIn, IsOptional, IsString, IsUUID, MinLength, ValidateIf
 import { Auth, AuthContext } from '../common/auth';
 import { todayRange } from '../common/dates';
 import { PrismaService, Tx } from '../prisma/prisma.service';
+import { notify } from '../common/notify';
 import { leadScope } from '../sales/scope';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -69,10 +70,12 @@ export class TasksController {
       const assignedToId = dto.assignedToId ?? auth.id;
       await this.checkAssignee(tx, auth, assignedToId);
       if (dto.leadId) await this.checkLead(tx, auth, dto.leadId);
-      return tx.task.create({
+      const task = await tx.task.create({
         data: { companyId: auth.companyId, title: dto.title.trim(), description: dto.description || null, dueAt: dto.dueAt ? new Date(dto.dueAt) : null, assignedToId, createdById: auth.id, leadId: dto.leadId ?? null },
         include,
       });
+      await notify(tx, auth.companyId, auth.id, [assignedToId], { kind: 'task_assigned', title: `New task: ${task.title}`, body: `From ${auth.name}`, link: '/tasks' });
+      return task;
     });
   }
 

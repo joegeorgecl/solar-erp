@@ -12,6 +12,8 @@ import { checkCustom, cleanCustom, leadFields } from './custom-fields';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { ensureIds } from '../company/helpers';
 import { normalizePhone } from './defaults';
+import { notify } from '../common/notify';
+import { assertCanMoveTo } from './closing';
 import { leadScope } from './scope';
 
 const INTENTS = ['HOT', 'WARM', 'COLD'] as const;
@@ -222,6 +224,7 @@ export class LeadsController {
       await this.log(tx, auth, lead.id, 'CREATED', { remark });
       if (lead.assignedToId && lead.assignedToId !== auth.id) {
         await this.log(tx, auth, lead.id, 'ASSIGN', { data: { to: lead.assignedTo?.name, auto: dto.assignedToId === undefined } });
+        await this.tellAssignee(tx, auth, lead);
       }
       return lead;
     });
@@ -256,6 +259,7 @@ export class LeadsController {
       const to = await tx.leadStage.findUnique({ where: { id: dto.stageId } });
       if (!to) throw new BadRequestException('Unknown stage');
       if (to.id === lead.stageId) return tx.lead.findUnique({ where: { id }, include: leadInclude });
+      await assertCanMoveTo(tx, auth.companyId, to);
       const closing = to.kind !== 'OPEN';
       const updated = await tx.lead.update({
         where: { id },
@@ -282,6 +286,7 @@ export class LeadsController {
       await this.checkAssignee(tx, dto.assignedToId);
       const lead = await tx.lead.update({ where: { id }, data: { assignedToId: dto.assignedToId }, include: leadInclude });
       await this.log(tx, auth, id, 'ASSIGN', { data: { to: lead.assignedTo?.name ?? 'Nobody' } });
+      await this.tellAssignee(tx, auth, lead);
       return lead;
     });
   }
@@ -298,6 +303,11 @@ export class LeadsController {
       await tx.leadActivity.createMany({
         data: ids.map((leadId) => ({ companyId: auth.companyId, leadId, userId: auth.id, type: 'ASSIGN' as const, data: { to, bulk: true } })),
       });
+      if (ids.length) {
+        await notify(tx, auth.companyId, auth.id, [dto.assignedToId], {
+          kind: 'lead_assigned', title: `${ids.length} lead${ids.length === 1 ? '' : 's'} assigned to you`, body: `By ${auth.name}`, link: ids.length === 1 ? `/sales/leads/${ids[0]}` : '/sales/leads',
+        });
+      }
       return { updated: ids.length };
     });
   }
@@ -318,6 +328,7 @@ export class LeadsController {
       if (dto.stageId && dto.stageId !== lead.stageId) {
         const to = await tx.leadStage.findUnique({ where: { id: dto.stageId } });
         if (!to) throw new BadRequestException('Unknown stage');
+        await assertCanMoveTo(tx, auth.companyId, to);
         await tx.lead.update({ where: { id }, data: { stageId: to.id, closedAt: to.kind !== 'OPEN' ? new Date() : null } });
         await this.log(tx, auth, id, 'STAGE', { data: { from: (lead as any).stage.name, to: to.name } });
       }
@@ -391,6 +402,7 @@ export class LeadsController {
         throw new ForbiddenException('You cannot assign imported leads to other people');
       }
       const stageId = await this.defaultStage(tx);
+      const perUser = new Map<string, number>();
       for (const g of good) {
         const { r, phone, source, region, user, intent, custom } = g.data;
         const code = await nextCode(tx, auth.companyId, 'lead', auth.timezone);
@@ -420,6 +432,10 @@ export class LeadsController {
           },
         });
         await this.log(tx, auth, lead.id, 'CREATED', { remark: r.remark, data: { imported: true } });
+        if (assignedToId) perUser.set(assignedToId, (perUser.get(assignedToId) ?? 0) + 1);
+      }
+      for (const [userId, n] of perUser) {
+        await notify(tx, auth.companyId, auth.id, [userId], { kind: 'lead_assigned', title: `${n} imported lead${n === 1 ? '' : 's'} assigned to you`, body: `By ${auth.name}`, link: '/sales/leads' });
       }
       return { ...summary, imported: good.length, results: report };
     });
@@ -474,6 +490,12 @@ export class LeadsController {
     }
     if (data.email) data.email = String(data.email).toLowerCase();
     return data;
+  }
+
+  private tellAssignee(tx: Tx, auth: AuthContext, lead: { id: string; code: string; name: string; assignedToId: string | null }) {
+    return notify(tx, auth.companyId, auth.id, [lead.assignedToId], {
+      kind: 'lead_assigned', title: `Lead assigned to you: ${lead.code} ${lead.name}`, body: `By ${auth.name}`, link: `/sales/leads/${lead.id}`,
+    });
   }
 
   private async checkRefs(tx: Tx, dto: { regionId?: string | null; sourceId?: string | null; stageId?: string }) {

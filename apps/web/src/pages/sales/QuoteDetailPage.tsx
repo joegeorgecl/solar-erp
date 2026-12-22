@@ -19,6 +19,8 @@ export default function QuoteDetailPage() {
   const [text, setText] = useState('');
   const [markWon, setMarkWon] = useState(true);
   const [approve, setApprove] = useState(true);
+  const closure = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<{ closureApproval: boolean }>('/sales/closure-settings') });
+  const needsApproval = !!closure.data?.closureApproval;
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['quote', id] });
@@ -132,9 +134,12 @@ export default function QuoteDetailPage() {
       </Modal>
 
       <Modal open={dialog === 'accept'} title="Customer accepted the quote" onClose={() => setDialog(null)}
-        footer={<><Button variant="secondary" onClick={() => setDialog(null)}>Cancel</Button><Button loading={act.isPending} onClick={() => act.mutate({ path: 'accept', body: { markWon } })}>Mark as accepted</Button></>}>
+        footer={<><Button variant="secondary" onClick={() => setDialog(null)}>Cancel</Button><Button loading={act.isPending} onClick={() => act.mutate({ path: 'accept', body: { markWon: markWon && !needsApproval } })}>Mark as accepted</Button></>}>
         <p className="text-sm text-slate-600">{q.number} for {money(q.total)}. The lead's value will be set to this amount.</p>
-        {q.lead.stage.kind !== 'WON' && (
+        {q.lead.stage.kind !== 'WON' && needsApproval && (
+          <p className="text-sm text-slate-600">To make the lead won, use <Link to={`/sales/leads/${q.lead.id}`} className="font-medium text-brand-700 underline">Close order</Link> on the lead and attach the documents for approval.</p>
+        )}
+        {q.lead.stage.kind !== 'WON' && !needsApproval && (
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" className="accent-brand-600" checked={markWon} onChange={(e) => setMarkWon(e.target.checked)} />
             Also mark the lead as won (it is now “{q.lead.stage.name}”)

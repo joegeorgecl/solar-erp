@@ -1,17 +1,17 @@
-// Sales → Field team: who is on duty, where they were last seen, and their route for a day.
+// Field & people → Field team: every field person (sales, technicians, project staff): who is on duty, where they were last seen, and their route for a day.
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { CircleMarker, Polyline, Tooltip } from 'react-leaflet';
-import { RefreshCw } from 'lucide-react';
+import { Download, RefreshCw } from 'lucide-react';
 import { get } from '../../lib/api';
 import { distLabel, FAR_M } from '../../lib/field';
 import { MapView } from '../../components/Map';
-import { Badge, Button, Card, cx, Input, PageHeader, Spinner } from '../../components/ui';
+import { Badge, Button, Card, cx, Input, PageHeader, Select, Spinner } from '../../components/ui';
 
 type Status = 'NOT_STARTED' | 'ON_DUTY' | 'ON_VISIT' | 'DAY_ENDED';
 interface LiveRow {
-  user: { id: string; name: string; phone: string | null };
+  user: { id: string; name: string; phone: string | null; role: string; regions: { id: string; name: string }[] };
   status: Status;
   inAt: string | null;
   outAt: string | null;
@@ -49,6 +49,9 @@ export default function FieldTeamPage() {
   const [selected, setSelected] = useState<string | null>(null);
   const [date, setDate] = useState(todayKey());
   const [filter, setFilter] = useState<Status | 'ALL'>('ALL');
+  const [region, setRegion] = useState('');
+  const [role, setRole] = useState('');
+  const [q, setQ] = useState('');
   const route = useQuery({
     queryKey: ['field-route', selected, date],
     queryFn: () => get<Route>(`/attendance/route?userId=${selected}&date=${date}`),
@@ -56,7 +59,11 @@ export default function FieldTeamPage() {
   });
 
   if (live.isLoading || !live.data) return <Spinner />;
-  const rows = [...live.data].sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.user.name.localeCompare(b.user.name));
+  const regions = [...new Map(live.data.flatMap((x) => x.user.regions).map((g) => [g.id, g])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  const roles = [...new Set(live.data.flatMap((x) => x.user.role.split(', ').filter(Boolean)))].sort();
+  const rows = live.data
+    .filter((x) => (!region || x.user.regions.some((g) => g.id === region)) && (!role || x.user.role.split(', ').includes(role)) && (!q.trim() || x.user.name.toLowerCase().includes(q.trim().toLowerCase())))
+    .sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || a.user.name.localeCompare(b.user.name));
   const shown = rows.filter((r) => filter === 'ALL' || r.status === filter);
   const count = (s: Status) => rows.filter((r) => r.status === s).length;
   const sel = rows.find((r) => r.user.id === selected);
@@ -70,7 +77,16 @@ export default function FieldTeamPage() {
   return (
     <div>
       <PageHeader title="Field team" subtitle="Where your people are today. Updates every minute while they have the app open."
-        actions={<Button variant="secondary" onClick={() => live.refetch()} loading={live.isFetching}><RefreshCw className="size-4" /> Refresh</Button>} />
+        actions={<>
+          <Button variant="secondary" onClick={() => exportCsv(shown)}><Download className="size-4" /> Export</Button>
+          <Button variant="secondary" onClick={() => live.refetch()} loading={live.isFetching}><RefreshCw className="size-4" /> Refresh</Button>
+        </>} />
+
+      <div className="mb-3 flex flex-wrap gap-2">
+        <div className="w-56"><Input placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        {regions.length > 0 && <div className="w-44"><Select value={region} onChange={(e) => setRegion(e.target.value)}><option value="">All regions</option>{regions.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</Select></div>}
+        {roles.length > 1 && <div className="w-44"><Select value={role} onChange={(e) => setRole(e.target.value)}><option value="">All roles</option>{roles.map((x) => <option key={x}>{x}</option>)}</Select></div>}
+      </div>
 
       <div className="mb-4 flex flex-wrap gap-2">
         <Chip on={filter === 'ALL'} onClick={() => setFilter('ALL')}>Everyone <span className="text-slate-400">{rows.length}</span></Chip>
@@ -89,7 +105,7 @@ export default function FieldTeamPage() {
                 <button onClick={() => { setSelected(x.user.id === selected ? null : x.user.id); setDate(todayKey()); }}
                   className={cx('w-full px-4 py-3 text-left hover:bg-slate-50', x.user.id === selected && 'bg-brand-50')}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{x.user.name}</span>
+                    <span className="min-w-0"><span className="font-medium">{x.user.name}</span>{x.user.role && <span className="ml-2 text-xs text-slate-400">{x.user.role}</span>}</span>
                     <span className="flex items-center gap-1">{x.late && <Badge color="red">Late</Badge>}<Badge color={STATUS[x.status].color}>{STATUS[x.status].label}</Badge></span>
                   </div>
                   <div className="mt-0.5 text-xs text-slate-500">
@@ -166,4 +182,20 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
       {children}
     </button>
   );
+}
+
+/** Today's list as a CSV file that opens in Excel. */
+function exportCsv(rows: LiveRow[]) {
+  const head = ['Name', 'Role', 'Region', 'Status', 'Late', 'Day start', 'Day end', 'GPS km', 'Visits done', 'Visits planned', 'Last seen'];
+  const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = rows.map((x) => [
+    x.user.name, x.user.role, x.user.regions.map((g) => g.name).join(', '), STATUS[x.status].label, x.late ? 'Yes' : '',
+    x.inAt && time(x.inAt), x.outAt && time(x.outAt), x.km, x.visitsDone, x.visitsPlanned, x.last && new Date(x.last.at).toLocaleString('en-IN'),
+  ].map(cell).join(','));
+  const blob = new Blob(['\ufeff' + [head.map(cell).join(','), ...lines].join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `field-team-${todayKey()}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }

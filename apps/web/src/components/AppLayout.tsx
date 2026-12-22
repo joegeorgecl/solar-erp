@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlertTriangle, Boxes, CheckSquare, Briefcase, CalendarClock, FileText, Home, LogOut, MapPinned, Menu, MessageCircle, Settings, TrendingUp, UserCheck, Wrench, X,
+  AlertTriangle, Boxes, CheckSquare, Briefcase, CalendarClock, ClipboardCheck, FileText, Home, LogOut, Map as MapIcon, MapPinned, Menu, MessageCircle, Settings, TrendingUp, UserCheck, Wrench, X,
 } from 'lucide-react';
 import { get } from '../lib/api';
 import { useCan, useLogout, useMe } from '../lib/auth';
 import type { Usage } from '../lib/types';
 import { PING_EVERY_MS, sendPing, useToday } from '../lib/field';
 import { CallLogPrompt } from './field';
+import { NotificationBell } from './Notifications';
 import { cx } from './ui';
 
 export const MODULE_ICONS: Record<string, typeof Home> = {
@@ -25,6 +26,8 @@ export const MODULE_ICONS: Record<string, typeof Home> = {
 /** Where each module opens. Modules not built yet use the placeholder page. */
 export const moduleHome = (key: string) => (key === 'sales' ? '/sales' : key === 'hr' ? '/attendance' : `/m/${key}`);
 
+const groupCls = 'px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-slate-500';
+
 const subCls = ({ isActive }: { isActive: boolean }) =>
   cx('block rounded-md py-1.5 pl-10 pr-3 text-sm', isActive ? 'text-white' : 'text-slate-400 hover:text-white');
 
@@ -34,7 +37,7 @@ function usePendingApprovals() {
   const { data } = useQuery({
     queryKey: ['approvals-count'],
     queryFn: () => get<{ pending: number }>('/sales/approvals/count'),
-    enabled: can('quotes.approve'),
+    enabled: can('quotes.approve', 'orders.approve'),
     refetchInterval: 60_000,
   });
   return data?.pending ?? 0;
@@ -100,7 +103,14 @@ export default function AppLayout() {
         <NavLink to="/" end className={navCls}><Home className="size-4" /> Home</NavLink>
         {fieldOn && <NavLink to="/my-day" className={navCls}><MapPinned className="size-4" /> My day</NavLink>}
         <NavLink to="/tasks" className={navCls}><CheckSquare className="size-4" /> My tasks</NavLink>
-        <div className="px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-slate-500">Modules</div>
+        {fieldOn && teamView && (
+          <>
+            <div className={groupCls}>Field & people</div>
+            <NavLink to="/field/team" className={navCls}><MapIcon className="size-4" /> Field team</NavLink>
+            <NavLink to="/attendance" className={navCls}><ClipboardCheck className="size-4" /> Attendance</NavLink>
+          </>
+        )}
+        <div className={groupCls}>Modules</div>
         {enabled.map((m) => {
           const Icon = MODULE_ICONS[m.key] ?? Home;
           const home = moduleHome(m.key);
@@ -110,12 +120,14 @@ export default function AppLayout() {
               {m.key === 'sales' && loc.pathname.startsWith('/sales') && (
                 <div className="mt-1 space-y-0.5">
                   <NavLink to="/sales" end className={subCls}>Dashboard</NavLink>
+                  <NavLink to="/sales/monitoring" className={subCls}>Monitoring</NavLink>
                   <NavLink to="/sales/leads" className={subCls}>Leads</NavLink>
                   <NavLink to="/sales/visits" className={subCls}>Visits</NavLink>
-                  {teamView && <NavLink to="/sales/field" className={subCls}>Field team</NavLink>}
-                  {teamView && !enabled.some((x) => x.key === 'hr') && <NavLink to="/attendance" className={subCls}>Attendance</NavLink>}
                   <NavLink to="/sales/quotes" className={subCls}>Quotes</NavLink>
-                  {can('quotes.create', 'quotes.approve') && <NavLink to="/sales/approvals" className={subCls}>Approvals{pending > 0 && <span className="ml-2 rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold text-slate-900">{pending}</span>}</NavLink>}
+                  {can('quotes.create', 'quotes.approve', 'orders.approve', 'leads.edit') && <NavLink to="/sales/approvals" className={subCls}>Approvals{pending > 0 && <span className="ml-2 rounded-full bg-amber-400 px-1.5 text-[11px] font-semibold text-slate-900">{pending}</span>}</NavLink>}
+                  <NavLink to="/sales/leaderboard" className={subCls}>Leaderboard</NavLink>
+                  <NavLink to="/sales/targets" className={subCls}>Targets</NavLink>
+                  <NavLink to="/sales/incentives" className={subCls}>Incentives</NavLink>
                   <NavLink to="/sales/products" className={subCls}>Price book</NavLink>
                   {can('leads.import') && <NavLink to="/sales/import" className={subCls}>Import</NavLink>}
                   {can('sales.settings') && <NavLink to="/sales/settings" className={subCls}>Sales settings</NavLink>}
@@ -152,9 +164,10 @@ export default function AppLayout() {
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
-          <button onClick={() => setOpen(true)} aria-label="Menu" className="rounded p-1 hover:bg-slate-100">{open ? <X /> : <Menu />}</button>
-          <span className="font-semibold">{me?.company?.name}</span>
+        <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-2 lg:px-8">
+          <button onClick={() => setOpen(true)} aria-label="Menu" className="rounded p-1 hover:bg-slate-100 lg:hidden">{open ? <X /> : <Menu />}</button>
+          <span className="font-semibold lg:hidden">{me?.company?.name}</span>
+          <div className="ml-auto"><NotificationBell /></div>
         </header>
 
         {nearlyFull.length > 0 && !loc.pathname.startsWith('/settings/plan') && (

@@ -10,11 +10,15 @@ import { UsersController } from './company/users.controller';
 import { PlatformController } from './platform/platform.controller';
 import { PrismaModule } from './prisma/prisma.service';
 import { LeadsController } from './sales/leads.controller';
+import { OrdersController } from './sales/orders.controller';
+import { PerformanceController } from './sales/performance.controller';
+import { IncentivesController, TargetsController } from './sales/targets.controller';
+import { NotificationsController } from './company/notifications.controller';
 import { SalesSettingsController } from './sales/sales-settings.controller';
 import { TasksController } from './company/tasks.controller';
 import { NumberingController } from './company/numbering.controller';
 import { CustomFieldsController } from './sales/custom-fields';
-import { ProductsController } from './sales/products.controller';
+import { PriceBooksController, ProductsController } from './sales/products.controller';
 import { ApprovalsController, QuotesController } from './sales/quotes.controller';
 import { VisitsController } from './sales/visits.controller';
 import { AttendanceController } from './company/attendance.controller';
@@ -25,7 +29,7 @@ import { FilesController } from './common/files.controller';
     PrismaModule,
     JwtModule.register({ global: true, secret: process.env.JWT_SECRET }),
   ],
-  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, QuotesController, ApprovalsController, VisitsController, AttendanceController, FilesController],
+  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, PriceBooksController, QuotesController, ApprovalsController, OrdersController, PerformanceController, TargetsController, IncentivesController, VisitsController, AttendanceController, FilesController, NotificationsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }], // every route needs login unless marked @Public()
 })
 export class AppModule {}

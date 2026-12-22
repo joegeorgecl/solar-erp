@@ -10,6 +10,10 @@ import { plain, round2 } from '../common/decimal';
 import { nextCode } from '../common/numbering';
 import { ensureIds } from '../company/helpers';
 import { PrismaService, Tx } from '../prisma/prisma.service';
+import { notify, usersWithPermission } from '../common/notify';
+import { currentBook } from './products.controller';
+import { assertCanMoveTo } from './closing';
+import { winLead } from './orders.controller';
 import { leadScope } from './scope';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -172,10 +176,9 @@ export class QuotesController {
           number,
           leadId: dto.leadId,
           createdById: auth.id,
-          ...this.fields(dto, limit),
+          ...(await this.priced(tx, auth, dto, limit)),
           validUntil,
           terms: dto.terms !== undefined ? dto.terms?.trim() || null : company.quoteTerms,
-          items: { create: this.items(dto.items, auth.companyId) },
         },
       });
       await this.log(tx, auth, dto.leadId, `Quote ${q.number} created: ${inr(q.total.toNumber())}`, { quoteId: q.id, number: q.number, event: 'created' });
@@ -198,13 +201,12 @@ export class QuotesController {
       const q = await tx.quote.update({
         where: { id },
         data: {
-          ...this.fields(dto, limit),
+          ...(await this.priced(tx, auth, dto, limit)),
           ...(dto.validUntil !== undefined && { validUntil: dto.validUntil ? new Date(dto.validUntil) : null }),
           ...(dto.terms !== undefined && { terms: dto.terms?.trim() || null }),
           status: 'DRAFT',
           approvedById: null,
           approvedAt: null,
-          items: { create: this.items(dto.items, auth.companyId) },
         },
       });
       return plain(q);
@@ -217,17 +219,27 @@ export class QuotesController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const quote = await this.find(tx, auth, id);
       this.mustChange(auth, quote);
-      if (!quote.approvalRequired) throw new BadRequestException('This quote is within your discount limit and needs no approval');
+      if (!quote.approvalRequired) throw new BadRequestException('This quote is within your limits and needs no approval');
       if (quote.status !== 'DRAFT' && quote.status !== 'REJECTED') throw new BadRequestException('Approval can only be asked for a draft quote');
       const limit = await this.discountLimit(tx, auth);
+      const items = await tx.quoteItem.findMany({ where: { quoteId: id } });
+      const f = 1 - quote.discountPct.toNumber() / 100;
+      const belowFloor = items
+        .filter((i) => i.floorPrice && round2(i.unitPrice.toNumber() * f) < i.floorPrice.toNumber())
+        .map((i) => ({ name: i.name, price: round2(i.unitPrice.toNumber() * f), floor: i.floorPrice!.toNumber() }));
       await tx.approvalRequest.create({
         data: {
           companyId: auth.companyId, type: 'QUOTE_DISCOUNT', quoteId: id, requestedById: auth.id, note: dto.note?.trim() || null,
-          data: { discountPct: quote.discountPct.toNumber(), limit, total: quote.total.toNumber() },
+          data: { discountPct: quote.discountPct.toNumber(), limit, total: quote.total.toNumber(), belowFloor },
         },
       });
+      const lead = await tx.lead.findUniqueOrThrow({ where: { id: quote.leadId }, select: { code: true, name: true } });
+      await notify(tx, auth.companyId, auth.id, await usersWithPermission(tx, 'quotes.approve'), {
+        kind: 'approval_requested', title: `Quote to approve: ${quote.number} for ${lead.name}`,
+        body: `${belowFloor.length ? `${belowFloor.length} item(s) below floor price · ` : ''}${quote.discountPct}% discount · from ${auth.name}`, link: '/sales/approvals',
+      });
       const q = await tx.quote.update({ where: { id }, data: { status: 'PENDING_APPROVAL' } });
-      await this.log(tx, auth, quote.leadId, `Approval asked for ${quote.discountPct}% discount on ${quote.number}`, { quoteId: id, number: quote.number, event: 'approval_requested' });
+      await this.log(tx, auth, quote.leadId, `Approval asked for ${quote.number} (${quote.discountPct}% discount${belowFloor.length ? ', below floor price' : ''})`, { quoteId: id, number: quote.number, event: 'approval_requested' });
       return plain(q);
     });
   }
@@ -254,20 +266,12 @@ export class QuotesController {
       const quote = await this.find(tx, auth, id);
       this.mustChange(auth, quote);
       this.mustBeReady(quote, ['DRAFT', 'APPROVED', 'SENT']);
+      if (dto.markWon) await assertCanMoveTo(tx, auth.companyId, { kind: 'WON' });
       const q = await tx.quote.update({ where: { id }, data: { status: 'ACCEPTED', decidedAt: new Date() } });
       await this.log(tx, auth, quote.leadId, `Customer accepted ${quote.number}: ${inr(quote.total.toNumber())}`, { quoteId: id, number: quote.number, event: 'accepted' });
       const lead = await tx.lead.findUniqueOrThrow({ where: { id: quote.leadId }, include: { stage: true } });
-      const data: Prisma.LeadUncheckedUpdateInput = { estimatedValue: Math.round(quote.total.toNumber()), lastActivityAt: new Date() };
-      if (dto.markWon && lead.stage.kind !== 'WON') {
-        const won = await tx.leadStage.findFirst({ where: { kind: 'WON' }, orderBy: { sortOrder: 'asc' } });
-        if (won) {
-          Object.assign(data, { stageId: won.id, closedAt: new Date(), nextFollowUpAt: null, lostReason: null });
-          await tx.leadActivity.create({
-            data: { companyId: auth.companyId, leadId: lead.id, userId: auth.id, type: 'STAGE', data: { from: lead.stage.name, to: won.name } },
-          });
-        }
-      }
-      await tx.lead.update({ where: { id: lead.id }, data });
+      if (dto.markWon && lead.stage.kind !== 'WON') await winLead(tx, auth.companyId, auth.id, lead.id, q);
+      else await tx.lead.update({ where: { id: lead.id }, data: { estimatedValue: Math.round(quote.total.toNumber()), wonKw: quote.capacityKw, lastActivityAt: new Date() } });
       return plain(q);
     });
   }
@@ -299,7 +303,12 @@ export class QuotesController {
         data: {
           companyId: auth.companyId, number, leadId: src.leadId, createdById: auth.id,
           title: src.title, discountPct: src.discountPct, subtotal: src.subtotal, discountAmount: src.discountAmount, taxTotal: src.taxTotal, total: src.total,
-          approvalRequired: src.discountPct.toNumber() > limit, notes: src.notes, terms: src.terms,
+          capacityKw: src.capacityKw,
+          approvalRequired:
+            src.discountPct.toNumber() > limit ||
+            (!auth.permissions.has('quotes.approve') &&
+              src.items.some((i) => i.floorPrice && round2(i.unitPrice.toNumber() * (1 - src.discountPct.toNumber() / 100)) < i.floorPrice.toNumber())),
+          notes: src.notes, terms: src.terms,
           validUntil: startOfDay(auth.timezone, new Date(Date.now() + company.quoteValidityDays * 86_400_000)),
           items: {
             create: src.items.map(({ id: _i, quoteId: _q, ...it }) => it),
@@ -345,7 +354,7 @@ export class QuotesController {
 
   private mustBeReady(q: { status: QuoteStatus; approvalRequired: boolean }, from: QuoteStatus[]) {
     if (q.approvalRequired && q.status !== 'APPROVED' && !['SENT'].includes(q.status)) {
-      throw new BadRequestException('The discount on this quote needs approval first');
+      throw new BadRequestException('This quote needs approval first (discount above your limit or a price below the floor)');
     }
     if (!from.includes(q.status)) throw new BadRequestException(`This can't be done to a quote that is ${q.status.toLowerCase().replace('_', ' ')}`);
   }
@@ -357,19 +366,39 @@ export class QuotesController {
     return Math.max(0, ...roles.map((r) => (r.role.isSystem ? 100 : r.role.maxDiscount)));
   }
 
-  private fields(dto: QuoteFields, limit: number) {
+  /**
+   * Totals, kW and the approval check. Floor prices and kW come from today's price book and the product,
+   * and are stored on each line so the quote keeps the rules it was made under.
+   */
+  private async priced(tx: Tx, auth: AuthContext, dto: QuoteFields, limit: number) {
+    const ids = [...new Set(dto.items.map((i) => i.productId).filter((x): x is string => !!x))];
+    const [book, products] = await Promise.all([
+      currentBook(tx, auth.timezone),
+      tx.product.findMany({ where: { id: { in: ids } }, select: { id: true, capacityKw: true } }),
+    ]);
+    const floor = new Map(book?.items.map((i) => [i.productId, i.floorPrice?.toNumber() ?? null]) ?? []);
+    const kw = new Map(products.map((p) => [p.id, p.capacityKw?.toNumber() ?? null]));
+    const lines = dto.items.map((it) => ({ ...it, floorPrice: it.productId ? floor.get(it.productId) ?? null : null, capacityKw: it.productId ? kw.get(it.productId) ?? null : null }));
+    const f = 1 - dto.discountPct / 100;
+    const belowFloor = lines.filter((l) => l.floorPrice != null && round2(l.unitPrice * f) < l.floorPrice);
+    const hasKw = lines.some((l) => l.capacityKw != null);
+    const capacityKw = hasKw ? Math.round(lines.reduce((s, l) => s + (l.capacityKw ?? 0) * l.qty, 0) * 1000) / 1000 : null;
     return {
       title: dto.title?.trim() || null,
       discountPct: dto.discountPct,
       notes: dto.notes?.trim() || null,
-      approvalRequired: dto.discountPct > limit,
+      approvalRequired: dto.discountPct > limit || (belowFloor.length > 0 && !auth.permissions.has('quotes.approve')),
+      capacityKw,
       ...computeTotals(dto.items, dto.discountPct),
+      items: { create: this.items(lines, auth.companyId) },
     };
   }
 
-  private items(items: ItemDto[], companyId: string) {
+  private items(items: (ItemDto & { floorPrice: number | null; capacityKw: number | null })[], companyId: string) {
     return items.map((it, i) => ({
       companyId,
+      floorPrice: it.floorPrice,
+      capacityKw: it.capacityKw,
       productId: it.productId ?? null,
       name: it.name.trim(),
       description: it.description?.trim() || null,
@@ -387,51 +416,77 @@ export class QuotesController {
   }
 }
 
+/** Which kinds of request a person may decide. */
+const DECIDES: Record<string, string> = { QUOTE_DISCOUNT: 'quotes.approve', ORDER_CLOSURE: 'orders.approve' };
+const decidable = (auth: AuthContext) => Object.keys(DECIDES).filter((t) => auth.permissions.has(DECIDES[t]));
+
 @RequireModule('sales')
 @Controller('sales/approvals')
 export class ApprovalsController {
   constructor(private prisma: PrismaService) {}
 
-  /** Approvers see everyone's requests; everyone else sees only their own. */
+  /** Approvers see the kinds of request they can decide, plus their own; everyone else sees only their own. */
   @Get()
-  @RequirePermissions('quotes.create', 'quotes.approve')
-  list(@Auth() auth: AuthContext, @Query('status') status?: string) {
+  @RequirePermissions('quotes.create', 'quotes.approve', 'orders.approve', 'leads.edit')
+  list(@Auth() auth: AuthContext, @Query('status') status?: string, @Query('type') type?: string) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
-      const mine = !auth.permissions.has('quotes.approve');
+      const types = decidable(auth);
       const items = await tx.approvalRequest.findMany({
-        where: { ...(mine && { requestedById: auth.id }), ...(status === 'pending' && { status: 'PENDING' }) },
+        where: {
+          OR: [{ requestedById: auth.id }, ...(types.length ? [{ type: { in: types } }] : [])],
+          ...(status === 'pending' && { status: 'PENDING' }),
+          ...(status === 'decided' && { status: { not: 'PENDING' } }),
+          ...(type && { type }),
+        },
         orderBy: { createdAt: 'desc' },
         take: 200,
         include: {
           requestedBy: { select: { id: true, name: true } },
           decidedBy: { select: { id: true, name: true } },
-          quote: { select: { id: true, number: true, total: true, discountPct: true, discountAmount: true, lead: { select: { id: true, code: true, name: true } } } },
+          quote: { select: { id: true, number: true, total: true, discountPct: true, discountAmount: true, capacityKw: true, lead: { select: { id: true, code: true, name: true } } } },
+          lead: { select: { id: true, code: true, name: true, phone: true, city: true } },
         },
       });
-      return plain({ items, canDecide: !mine });
+      return plain({ items: items.map((a) => ({ ...a, canDecide: types.includes(a.type) })), canDecide: types.length > 0, types });
     });
   }
 
   /** Number of requests waiting, for the badge in the menu. */
   @Get('count')
-  @RequirePermissions('quotes.approve')
+  @RequirePermissions('quotes.approve', 'orders.approve')
   count(@Auth() auth: AuthContext) {
-    return this.prisma.tenant(auth.companyId, async (tx) => ({ pending: await tx.approvalRequest.count({ where: { status: 'PENDING' } }) }));
+    return this.prisma.tenant(auth.companyId, async (tx) => ({ pending: await tx.approvalRequest.count({ where: { status: 'PENDING', type: { in: decidable(auth) } } }) }));
   }
 
   @Post(':id/decide')
-  @RequirePermissions('quotes.approve')
+  @RequirePermissions('quotes.approve', 'orders.approve')
   decide(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DecideDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
-      const req = await tx.approvalRequest.findUnique({ where: { id }, include: { quote: true } });
+      const req = await tx.approvalRequest.findUnique({ where: { id }, include: { quote: true, lead: true } });
       if (!req) throw new NotFoundException('Approval request not found');
+      if (!decidable(auth).includes(req.type)) throw new ForbiddenException('You cannot decide this kind of request');
       if (req.status !== 'PENDING') throw new BadRequestException('This request has already been decided');
       const now = new Date();
+      const note = dto.note?.trim() || null;
       await tx.approvalRequest.update({
         where: { id },
-        data: { status: dto.approve ? 'APPROVED' : 'REJECTED', decidedById: auth.id, decidedAt: now, decisionNote: dto.note?.trim() || null },
+        data: { status: dto.approve ? 'APPROVED' : 'REJECTED', decidedById: auth.id, decidedAt: now, decisionNote: note },
       });
-      if (req.quote) {
+      const verdict = dto.approve ? 'approved' : 'rejected';
+
+      if (req.type === 'ORDER_CLOSURE' && req.lead) {
+        if (dto.approve) await winLead(tx, auth.companyId, auth.id, req.lead.id, req.quote);
+        else await tx.lead.update({ where: { id: req.lead.id }, data: { closurePending: false } });
+        await tx.leadActivity.create({
+          data: {
+            companyId: auth.companyId, leadId: req.lead.id, userId: auth.id, type: 'QUOTE',
+            remark: `Order closure ${verdict}${note ? `: ${note}` : ''}`, data: { event: dto.approve ? 'order_closed' : 'closure_rejected', approvalId: id },
+          },
+        });
+        await notify(tx, auth.companyId, auth.id, [req.requestedById, req.lead.assignedToId], {
+          kind: 'approval_decided', title: `Order closure ${verdict}: ${req.lead.code} ${req.lead.name}`, body: note ? `${auth.name}: ${note}` : `By ${auth.name}`, link: `/sales/leads/${req.lead.id}`,
+        });
+      } else if (req.quote) {
         await tx.quote.update({
           where: { id: req.quote.id },
           data: dto.approve ? { status: 'APPROVED', approvedById: auth.id, approvedAt: now } : { status: 'REJECTED' },
@@ -439,9 +494,12 @@ export class ApprovalsController {
         await tx.leadActivity.create({
           data: {
             companyId: auth.companyId, leadId: req.quote.leadId, userId: auth.id, type: 'QUOTE',
-            remark: `Discount on ${req.quote.number} ${dto.approve ? 'approved' : 'rejected'}${dto.note ? `: ${dto.note}` : ''}`,
-            data: { quoteId: req.quote.id, number: req.quote.number, event: dto.approve ? 'approved' : 'rejected' },
+            remark: `${req.quote.number} ${verdict}${note ? `: ${note}` : ''}`,
+            data: { quoteId: req.quote.id, number: req.quote.number, event: verdict },
           },
+        });
+        await notify(tx, auth.companyId, auth.id, [req.requestedById], {
+          kind: 'approval_decided', title: `Quote ${req.quote.number} ${verdict}`, body: note ? `${auth.name}: ${note}` : `By ${auth.name}`, link: `/sales/quotes/${req.quote.id}`,
         });
       }
       return { ok: true };

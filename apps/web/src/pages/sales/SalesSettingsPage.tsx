@@ -8,16 +8,16 @@ import { STAGE_COLORS, stageColor, useSalesMeta, type CustomFieldDef, type Sourc
 type Rule = { id: string; name: string; sourceId: string | null; regionId: string | null; userIds: string[]; active: boolean; sortOrder: number };
 
 export default function SalesSettingsPage() {
-  const [tab, setTab] = useState<'stages' | 'sources' | 'rules' | 'fields' | 'quotes'>('stages');
+  const [tab, setTab] = useState<'stages' | 'sources' | 'rules' | 'fields' | 'quotes' | 'closing'>('stages');
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader title="Sales settings" subtitle="Set up how leads move through your sales process." />
       <div className="mb-6 flex gap-1 border-b border-slate-200">
-        {([['stages', 'Stages'], ['sources', 'Lead sources'], ['rules', 'Assignment rules'], ['fields', 'Custom fields'], ['quotes', 'Quotes']] as const).map(([k, l]) => (
+        {([['stages', 'Stages'], ['sources', 'Lead sources'], ['rules', 'Assignment rules'], ['fields', 'Custom fields'], ['quotes', 'Quotes'], ['closing', 'Order closing']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={cx('-mb-px border-b-2 px-4 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{l}</button>
         ))}
       </div>
-      {tab === 'stages' ? <Stages /> : tab === 'sources' ? <Sources /> : tab === 'rules' ? <Rules /> : tab === 'fields' ? <CustomFields /> : <QuoteSettings />}
+      {tab === 'stages' ? <Stages /> : tab === 'sources' ? <Sources /> : tab === 'rules' ? <Rules /> : tab === 'fields' ? <CustomFields /> : tab === 'quotes' ? <QuoteSettings /> : <ClosingSettings />}
     </div>
   );
 }
@@ -322,6 +322,51 @@ function QuoteSettings() {
           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
       </Field>
       <p className="text-sm text-slate-500">Discount limits are set per role, under Settings → Roles. Quote numbers are set under Settings → Document numbering.</p>
+      <ErrorText error={save.error} />
+      <div className="flex justify-end"><Button disabled={!form} loading={save.isPending} onClick={() => save.mutate()}>Save</Button></div>
+    </Card>
+  );
+}
+
+function ClosingSettings() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const q = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<{ closureApproval: boolean; closureDocs: string[] }>('/sales/closure-settings') });
+  const [form, setForm] = useState<{ closureApproval: boolean; closureDocs: string[] } | null>(null);
+  const [adding, setAdding] = useState('');
+  const save = useMutation({
+    mutationFn: () => patch('/sales/closure-settings', form!),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['closure-settings'] }); setForm(null); toast('ok', 'Order closing settings saved'); },
+  });
+  if (!q.data) return <Spinner />;
+  const f = form ?? q.data;
+  const add = () => { const n = adding.trim(); if (n && !f.closureDocs.includes(n)) setForm({ ...f, closureDocs: [...f.closureDocs, n] }); setAdding(''); };
+  return (
+    <Card className="space-y-5 p-5">
+      <label className="flex items-start gap-3">
+        <input type="checkbox" className="mt-1 accent-brand-600" checked={f.closureApproval} onChange={(e) => setForm({ ...f, closureApproval: e.target.checked })} />
+        <span>
+          <span className="block text-sm font-medium">Orders need approval before they count as won</span>
+          <span className="block text-sm text-slate-500">Salespeople use Close order on the lead and attach the documents. Someone with the "Approve order closures" permission checks them. Without this, Close order wins the lead at once.</span>
+        </span>
+      </label>
+      <div>
+        <div className="text-sm font-medium">Documents needed to close an order</div>
+        <p className="mb-2 text-sm text-slate-500">{f.closureApproval ? 'The order cannot be sent for approval until each one is attached.' : 'Shown as suggestions; required only when approval is on.'}</p>
+        <div className="mb-2 flex flex-wrap gap-2">
+          {f.closureDocs.map((d) => (
+            <span key={d} className="flex items-center gap-1 rounded-full bg-slate-100 py-1 pl-3 pr-1 text-sm">
+              {d}
+              <button aria-label={`Remove ${d}`} onClick={() => setForm({ ...f, closureDocs: f.closureDocs.filter((x) => x !== d) })} className="rounded-full px-1.5 text-slate-500 hover:bg-slate-200 hover:text-red-600">×</button>
+            </span>
+          ))}
+          {!f.closureDocs.length && <span className="text-sm text-slate-400">None</span>}
+        </div>
+        <div className="flex max-w-md gap-2">
+          <Input value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="e.g. Purchase order, Advance receipt, Aadhaar copy" />
+          <Button variant="secondary" onClick={add} disabled={!adding.trim()}>Add</Button>
+        </div>
+      </div>
       <ErrorText error={save.error} />
       <div className="flex justify-end"><Button disabled={!form} loading={save.isPending} onClick={() => save.mutate()}>Save</Button></div>
     </Card>

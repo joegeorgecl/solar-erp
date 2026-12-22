@@ -2,13 +2,13 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowLeft, FileText, ArrowRightLeft, CheckCircle2, Circle, FilePenLine, Mail, MapPin, MessageCircle, PencilLine, Phone, PhoneCall, Plus, StickyNote, Trash2, UserRound, Footprints, Sparkles,
+  AlertTriangle, ArrowLeft, FileText, ArrowRightLeft, CheckCircle2, Circle, FilePenLine, Mail, MapPin, MessageCircle, PencilLine, Phone, PhoneCall, Plus, StickyNote, Trash2, UserRound, Footprints, Sparkles, Handshake, Hourglass, Paperclip, X,
 } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, Select, Spinner, cx, fmtDate, inr, useToast } from '../../components/ui';
 import { del, get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
 import { CALL_OUTCOMES, followUpLabel, fromLocalInput, showCustom, stageColor, toLocalInput, useSalesMeta, waLink, type Activity, type Intent, type LeadDetail, type Task } from '../../lib/sales';
-import { mapLink } from '../../lib/field';
+import { mapLink, openFile, uploadDocument } from '../../lib/field';
 import { ScheduleVisitModal, startCall, VisitDetailModal, VisitStatusBadge } from '../../components/field';
 import { STATUS, money } from '../../lib/quotes';
 import LeadForm from './LeadForm';
@@ -26,6 +26,7 @@ export default function LeadDetailPage() {
   const [editing, setEditing] = useState(false);
   const [lostFor, setLostFor] = useState<string | null>(null);
   const [lostReason, setLostReason] = useState('');
+  const [closing, setClosing] = useState(false);
 
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['lead', id] });
@@ -55,6 +56,7 @@ export default function LeadDetailPage() {
   function changeStage(stageId: string) {
     const s = meta!.stages.find((x) => x.id === stageId)!;
     if (s.kind === 'LOST') { setLostReason(''); setLostFor(stageId); }
+    else if (s.kind === 'WON') setClosing(true); // winning goes through Close order, so the value and papers are recorded
     else stage.mutate({ stageId });
   }
 
@@ -75,6 +77,7 @@ export default function LeadDetailPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {can('leads.edit') && l.stage.kind === 'OPEN' && !l.closurePending && <Button onClick={() => setClosing(true)}><Handshake className="size-4" /> Close order</Button>}
           <Button variant="secondary" onClick={() => startCall(l)}><Phone className="size-4" /> Call</Button>
           <a href={waLink(l.phone)} target="_blank" rel="noreferrer"><Button variant="secondary"><MessageCircle className="size-4" /> WhatsApp</Button></a>
           {can('leads.edit') && <Button variant="secondary" onClick={() => setEditing(true)}><PencilLine className="size-4" /> Edit</Button>}
@@ -89,7 +92,7 @@ export default function LeadDetailPage() {
           return (
             <button
               key={s.id}
-              disabled={!can('leads.edit') || current || stage.isPending}
+              disabled={!can('leads.edit') || current || stage.isPending || l.closurePending}
               onClick={() => changeStage(s.id)}
               title={current ? 'Current stage' : `Move to ${s.name}`}
               className={cx(
@@ -102,6 +105,13 @@ export default function LeadDetailPage() {
           );
         })}
       </div>
+
+      {l.closurePending && (
+        <div className="flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
+          <Hourglass className="mt-0.5 size-4 shrink-0" />
+          <div>The order is waiting for approval. The lead moves to won once an approver says yes; until then its stage can't be changed. <Link to="/sales/approvals" className="font-medium underline">See approvals</Link></div>
+        </div>
+      )}
 
       {l.duplicates.length > 0 && (
         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -167,6 +177,7 @@ export default function LeadDetailPage() {
 
       {editing && <LeadForm lead={l} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); toast('ok', 'Lead updated'); }} />}
 
+      {closing && <CloseOrderModal lead={l} onClose={() => setClosing(false)} onDone={refresh} />}
       <Modal open={!!lostFor} title="Why was this lead lost?" onClose={() => setLostFor(null)}
         footer={<><Button variant="secondary" onClick={() => setLostFor(null)}>Cancel</Button><Button loading={stage.isPending} onClick={() => stage.mutate({ stageId: lostFor!, lostReason: lostReason || undefined })}>Mark as lost</Button></>}>
         <Field label="Reason" hint="Helps you see later why deals are lost.">
@@ -260,7 +271,7 @@ function LogActivity({ lead, onDone }: { lead: LeadDetail; onDone: () => void })
           <Field label="Move to stage">
             <Select value={stageId} onChange={(e) => setStageId(e.target.value)}>
               <option value="">Keep “{lead.stage.name}”</option>
-              {meta?.stages.filter((s) => s.id !== lead.stageId && s.kind !== 'LOST').map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {meta?.stages.filter((s) => s.id !== lead.stageId && s.kind === 'OPEN').map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </Select>
           </Field>
         </div>
@@ -442,5 +453,88 @@ function Grid({ items }: { items: [string, string | null | undefined][] }) {
     <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
       {items.map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="text-slate-800">{v || '—'}</dd></div>)}
     </div>
+  );
+}
+
+type Doc = { name: string; key: string | null; file?: string; busy?: boolean };
+
+/** Customer said yes: pick the agreed quote, attach the papers, and either win it now or send it for approval. */
+function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const settings = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<{ closureApproval: boolean; closureDocs: string[] }>('/sales/closure-settings') });
+  const usable = lead.quotes.filter((q) => q.status === 'APPROVED' || q.status === 'SENT' || q.status === 'ACCEPTED');
+  const [quoteId, setQuoteId] = useState(usable.find((q) => q.status === 'ACCEPTED')?.id ?? usable[0]?.id ?? '');
+  const [docs, setDocs] = useState<Doc[] | null>(null);
+  const [note, setNote] = useState('');
+  if (settings.data && !docs) setDocs([...settings.data.closureDocs.map((name) => ({ name, key: null })), ...(settings.data.closureDocs.length ? [] : [{ name: 'Purchase order', key: null }])]);
+
+  const upload = async (i: number, f: File) => {
+    setDocs((d) => d!.map((x, j) => (j === i ? { ...x, busy: true } : x)));
+    try {
+      const key = await uploadDocument(f);
+      setDocs((d) => d!.map((x, j) => (j === i ? { ...x, key, file: f.name, busy: false } : x)));
+    } catch (e) {
+      toast('err', (e as Error).message);
+      setDocs((d) => d!.map((x, j) => (j === i ? { ...x, busy: false } : x)));
+    }
+  };
+  const required = new Set(settings.data?.closureApproval ? settings.data.closureDocs : []);
+  const missing = (docs ?? []).filter((d) => required.has(d.name) && !d.key);
+  const close = useMutation({
+    mutationFn: () => post<{ pending: boolean }>(`/sales/leads/${lead.id}/close-order`, {
+      quoteId: quoteId || undefined,
+      documents: (docs ?? []).filter((d) => d.key && d.name.trim()).map((d) => ({ name: d.name.trim(), key: d.key })),
+      note: note.trim() || undefined,
+    }),
+    onSuccess: (r) => {
+      toast('ok', r.pending ? 'Sent for approval' : 'Order closed. The lead is won.');
+      ['quotes', 'quote', 'approvals', 'approvals-count', 'targets', 'incentives'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      onDone();
+      onClose();
+    },
+  });
+
+  return (
+    <Modal open wide title="Close the order" onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={close.isPending} disabled={!settings.data || missing.length > 0 || (docs ?? []).some((d) => d.busy)} onClick={() => close.mutate()}>{settings.data?.closureApproval ? 'Send for approval' : 'Close order'}</Button></>}>
+      {!settings.data || !docs ? <Spinner /> : (
+        <>
+          <p className="text-sm text-slate-600">{settings.data.closureApproval ? 'An approver checks the documents; the lead becomes won when they approve.' : 'The lead becomes won straight away.'} The quote's total and kW count towards targets and incentives.</p>
+          <Field label="Agreed quote" hint={usable.length ? 'The quote is marked as accepted.' : 'No sent quote on this lead. The order is closed without a value.'}>
+            <Select value={quoteId} onChange={(e) => setQuoteId(e.target.value)}>
+              <option value="">No quote</option>
+              {usable.map((q) => <option key={q.id} value={q.id}>{q.number}{q.title && ` · ${q.title}`} · {money(q.total)}</option>)}
+            </Select>
+          </Field>
+          <div>
+            <div className="mb-1.5 text-sm font-medium text-slate-700">Documents</div>
+            <div className="space-y-2">
+              {docs.map((d, i) => (
+                <div key={i} className="flex flex-wrap items-center gap-2">
+                  {required.has(d.name) ? <span className="w-48 text-sm">{d.name} <span className="text-red-600">*</span></span>
+                    : <div className="w-48 shrink-0"><Input aria-label={`Document ${i + 1} name`} placeholder="Document name" value={d.name} onChange={(e) => setDocs(docs.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} /></div>}
+                  {d.key ? (
+                    <button onClick={() => openFile(d.key!)} className="flex items-center gap-1.5 text-sm text-brand-700 hover:underline"><CheckCircle2 className="size-4 text-emerald-600" /> {d.file ?? 'Attached'}</button>
+                  ) : (
+                    <label className={cx('flex cursor-pointer items-center gap-1.5 rounded-md border border-dashed border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:border-brand-400 hover:text-brand-700', d.busy && 'pointer-events-none opacity-60')}>
+                      <Paperclip className="size-4" /> {d.busy ? 'Uploading…' : 'Attach PDF or photo'}
+                      <input type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(i, f); }} />
+                    </label>
+                  )}
+                  {(d.key || !required.has(d.name)) && (
+                    <button aria-label={`Remove ${d.name || 'document'}`} onClick={() => setDocs(required.has(d.name) ? docs.map((x, j) => (j === i ? { ...x, key: null, file: undefined } : x)) : docs.filter((_, j) => j !== i))} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"><X className="size-4" /></button>
+                  )}
+                </div>
+              ))}
+              <Button variant="ghost" onClick={() => setDocs([...docs, { name: '', key: null }])}><Plus className="size-4" /> Another document</Button>
+            </div>
+          </div>
+          <Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Payment terms, install date, anything the approver should know" /></Field>
+          {missing.length > 0 && <p className="text-sm text-amber-800">Still to attach: {missing.map((m) => m.name).join(', ')}</p>}
+          <ErrorText error={close.error} />
+        </>
+      )}
+    </Modal>
   );
 }

@@ -7,6 +7,8 @@ import { todayRange } from '../common/dates';
 import { ownsKey } from '../common/files.controller';
 import { distanceM } from '../common/geo';
 import { PrismaService, Tx } from '../prisma/prisma.service';
+import { notify } from '../common/notify';
+import { assertCanMoveTo } from './closing';
 import { leadScope } from './scope';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -58,6 +60,7 @@ class VisitQuery {
   @IsOptional() @IsUUID() leadId?: string;
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(500) size?: number; // the calendar asks for a whole month
   @IsOptional() @IsString() q?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(1000) page?: number;
 }
@@ -107,7 +110,7 @@ export class VisitsController {
       };
       const tab = q.tab ?? 'upcoming';
       const where = { AND: [...base, tabs[tab]] };
-      const take = 50;
+      const take = q.size ?? 50;
       const [items, total, ...counts] = await Promise.all([
         tx.visit.findMany({
           where,
@@ -169,6 +172,7 @@ export class VisitsController {
         },
         include: visitInclude,
       });
+      await this.tellAssignee(tx, auth, visit);
       await this.log(tx, auth, dto.leadId, 'Visit scheduled', `${visit.purpose} on ${fmt(auth.timezone, visit.scheduledAt)}${visit.assignedTo ? ` with ${visit.assignedTo.name}` : ''}`, visit.id);
       return visit;
     });
@@ -198,6 +202,7 @@ export class VisitsController {
       const changes: string[] = [];
       if (dto.scheduledAt && +new Date(dto.scheduledAt) !== +v.scheduledAt) changes.push(`moved to ${fmt(auth.timezone, updated.scheduledAt)}`);
       if (dto.assignedToId !== undefined && dto.assignedToId !== v.assignedToId) changes.push(updated.assignedTo ? `given to ${updated.assignedTo.name}` : 'unassigned');
+      if (dto.assignedToId && dto.assignedToId !== v.assignedToId) await this.tellAssignee(tx, auth, updated);
       if (changes.length) await this.log(tx, auth, v.leadId, 'Visit changed', `${updated.purpose}: ${changes.join(', ')}`, id);
       return updated;
     });
@@ -243,7 +248,7 @@ export class VisitsController {
       if (v.status !== 'CHECKED_IN') throw new BadRequestException('Check in first');
       if (v.assignedToId !== auth.id) throw new ForbiddenException('Only the person who checked in can check out');
       const photos = dto.photos ?? [];
-      if (photos.some((k) => !ownsKey(auth.companyId, k))) throw new BadRequestException('Unknown photo');
+      if (photos.some((k) => !ownsKey(auth.companyId, k) || !k.includes('/visit/'))) throw new BadRequestException('Unknown photo');
       const now = new Date();
       if (dto.lat != null && dto.lng != null) {
         await tx.locationPing.create({ data: { companyId: auth.companyId, userId: auth.id, at: now, lat: dto.lat, lng: dto.lng, accuracy: dto.accuracy, kind: 'visit_out' } });
@@ -270,6 +275,7 @@ export class VisitsController {
       if (dto.stageId && dto.stageId !== v.lead.stageId) {
         const [from, to] = await Promise.all([tx.leadStage.findUnique({ where: { id: v.lead.stageId } }), tx.leadStage.findUnique({ where: { id: dto.stageId } })]);
         if (!to) throw new BadRequestException('Unknown stage');
+        await assertCanMoveTo(tx, auth.companyId, to);
         await tx.lead.update({ where: { id: v.leadId }, data: { stageId: to.id, closedAt: to.kind !== 'OPEN' ? now : null } });
         await tx.leadActivity.create({ data: { companyId: auth.companyId, leadId: v.leadId, userId: auth.id, type: 'STAGE', data: { from: from?.name, to: to.name } } });
       }
@@ -287,6 +293,12 @@ export class VisitsController {
       const updated = await tx.visit.update({ where: { id }, data: { status: 'CANCELLED', cancelReason: dto.reason.trim() }, include: visitInclude });
       await this.log(tx, auth, v.leadId, 'Visit cancelled', `${v.purpose} on ${fmt(auth.timezone, v.scheduledAt)}: ${dto.reason.trim()}`, id);
       return updated;
+    });
+  }
+
+  private tellAssignee(tx: Tx, auth: AuthContext, v: { id: string; purpose: string; scheduledAt: Date; assignedToId: string | null; lead: { name: string } }) {
+    return notify(tx, auth.companyId, auth.id, [v.assignedToId], {
+      kind: 'visit_assigned', title: `Visit for you: ${v.lead.name}`, body: `${v.purpose} on ${fmt(auth.timezone, v.scheduledAt)} · from ${auth.name}`, link: '/my-day',
     });
   }
 

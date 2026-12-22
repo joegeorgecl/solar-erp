@@ -105,6 +105,8 @@ export interface LeadDetail extends Lead {
   visits: { id: string; purpose: string; status: import('./field').VisitStatus; scheduledAt: string; checkInAt: string | null; checkOutAt: string | null; checkInDistance: number | null; outcome: string | null; photos: string[]; assignedTo: { id: string; name: string } | null }[];
   siteLat: number | null;
   siteLng: number | null;
+  closurePending: boolean;
+  wonKw: number | null;
 }
 
 export interface LeadList {

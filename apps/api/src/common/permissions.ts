@@ -46,6 +46,11 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'quotes.create', label: 'Create and send quotes', group: 'Sales', module: 'sales' },
   { key: 'quotes.approve', label: 'Approve discounts (no discount limit)', group: 'Sales', module: 'sales' },
   { key: 'products.manage', label: 'Manage the price book', group: 'Sales', module: 'sales' },
+  { key: 'orders.approve', label: 'Approve order closures', group: 'Sales', module: 'sales' },
+  // Performance (Phase 5)
+  { key: 'targets.manage', label: "Set targets and see everyone's progress", group: 'Targets & incentives', module: 'sales' },
+  { key: 'incentives.view_all', label: "See everyone's incentives", group: 'Targets & incentives', module: 'sales' },
+  { key: 'incentives.manage', label: 'Manage incentive policies', group: 'Targets & incentives', module: 'sales' },
   // Field sales (Phase 4)
   { key: 'visits.manage', label: 'Schedule and assign visits for anyone', group: 'Field sales', module: 'sales' },
   { key: 'attendance.anywhere', label: 'Start the day away from a work location (field staff)', group: 'Attendance' },
@@ -63,7 +68,7 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   {
     name: 'Manager',
     description: 'Sees the whole team and assigns work',
-    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve', 'visits.manage', 'attendance.view_team', 'attendance.anywhere'],
+    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve', 'orders.approve', 'targets.manage', 'visits.manage', 'attendance.view_team', 'attendance.anywhere'],
     maxDiscount: 10,
   },
   { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit', 'quotes.create', 'attendance.anywhere'], maxDiscount: 5 },

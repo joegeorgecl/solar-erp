@@ -37,6 +37,11 @@ import VisitsPage from './pages/sales/VisitsPage';
 import MyDayPage from './pages/field/MyDayPage';
 import FieldTeamPage from './pages/field/FieldTeamPage';
 import AttendancePage from './pages/field/AttendancePage';
+import NotificationsPage from './pages/NotificationsPage';
+import MonitoringPage from './pages/sales/MonitoringPage';
+import LeaderboardPage from './pages/sales/LeaderboardPage';
+import TargetsPage from './pages/sales/TargetsPage';
+import IncentivesPage from './pages/sales/IncentivesPage';
 import CompaniesPage from './pages/platform/CompaniesPage';
 import CompanyDetailPage from './pages/platform/CompanyDetailPage';
 import PlansPage from './pages/platform/PlansPage';
@@ -90,7 +95,13 @@ createRoot(document.getElementById('root')!).render(
               <Route path="tasks" element={<TasksPage />} />
               <Route path="my-day" element={<MyDayPage />} />
               <Route path="sales/visits" element={<VisitsPage />} />
-              <Route path="sales/field" element={<FieldTeamPage />} />
+              <Route path="field/team" element={<FieldTeamPage />} />
+              <Route path="sales/field" element={<Navigate to="/field/team" replace />} />
+              <Route path="notifications" element={<NotificationsPage />} />
+              <Route path="sales/monitoring" element={<MonitoringPage />} />
+              <Route path="sales/leaderboard" element={<LeaderboardPage />} />
+              <Route path="sales/targets" element={<TargetsPage />} />
+              <Route path="sales/incentives" element={<IncentivesPage />} />
               <Route path="attendance" element={<AttendancePage />} />
               <Route path="settings" element={<SettingsLayout />}>
                 <Route index element={<Navigate to="profile" replace />} />

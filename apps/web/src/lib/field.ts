@@ -177,3 +177,29 @@ export async function fileUrl(key: string): Promise<string> {
   if (!res.ok) throw new Error('Could not load the photo');
   return URL.createObjectURL(await res.blob());
 }
+
+/** Order documents: PDFs go up as they are (4 MB at most), photos are shrunk first. */
+export async function uploadDocument(file: File): Promise<string> {
+  let data: string;
+  if (file.type === 'application/pdf') {
+    if (file.size > 4 * 1024 * 1024) throw new Error('The PDF is too big (4 MB at most)');
+    data = await new Promise<string>((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result));
+      r.onerror = () => rej(new Error('Could not read the file'));
+      r.readAsDataURL(file);
+    });
+  } else if (file.type.startsWith('image/')) {
+    data = await shrinkPhoto(file, 2000, 0.85);
+  } else throw new Error('Attach a PDF or a photo');
+  const { key } = await post<{ key: string }>('/files', { kind: 'closure', data });
+  return key;
+}
+
+/** Opens a stored file (needs the login token) in a new tab. */
+export async function openFile(key: string) {
+  const w = window.open('', '_blank');
+  const url = await fileUrl(key);
+  if (w) w.location.href = url;
+  else window.open(url, '_blank');
+}
