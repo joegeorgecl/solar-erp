@@ -1,0 +1,189 @@
+// Babu ERP — Phase 1 schema.
+// One shared database. Every company-owned table has company_id, and
+// PostgreSQL row-level security (see migrations/*_rls) stops one company seeing another's rows.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────── Platform (the software owner) ─────────
+
+model PlatformAdmin {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@map("platform_admins")
+}
+
+model Plan {
+  id           String    @id @default(uuid()) @db.Uuid
+  code         String    @unique
+  name         String
+  priceMonthly Int       @default(0) @map("price_monthly") // in rupees
+  maxUsers     Int       @map("max_users")
+  maxLeads     Int       @map("max_leads")
+  maxProjects  Int       @map("max_projects")
+  storageGb    Int       @map("storage_gb")
+  modules      String[]  // module keys switched on, e.g. ["sales","operations"]
+  active       Boolean   @default(true)
+  sortOrder    Int       @default(0) @map("sort_order")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  companies    Company[]
+
+  @@map("plans")
+}
+
+enum CompanyStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model Company {
+  id        String        @id @default(uuid()) @db.Uuid
+  code      String        @unique // short code used in document numbers, e.g. ABC
+  name      String
+  email     String?
+  phone     String?
+  address   String?
+  gstin     String?
+  status    CompanyStatus @default(ACTIVE)
+  planId    String        @map("plan_id") @db.Uuid
+  plan      Plan          @relation(fields: [planId], references: [id])
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  users     User[]
+  roles     Role[]
+  teams     Team[]
+  regions   Region[]
+
+  @@map("companies")
+}
+
+// ───────── Company-owned data (row-level security applies) ─────────
+
+enum UserStatus {
+  ACTIVE
+  DEACTIVATED
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  companyId    String     @map("company_id") @db.Uuid
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  email        String     @unique // unique across all companies: the email decides the company at login
+  name         String
+  phone        String?
+  passwordHash String     @map("password_hash")
+  status       UserStatus @default(ACTIVE)
+  managerId    String?    @map("manager_id") @db.Uuid
+  manager      User?      @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports      User[]     @relation("UserManager")
+  lastLoginAt  DateTime?  @map("last_login_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  roles        UserRole[]
+  teams        TeamMember[]
+  regions      UserRegion[]
+
+  @@index([companyId])
+  @@map("users")
+}
+
+model Role {
+  id          String     @id @default(uuid()) @db.Uuid
+  companyId   String     @map("company_id") @db.Uuid
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  permissions String[]   // permission keys, see src/common/permissions.ts
+  isSystem    Boolean    @default(false) @map("is_system") // built-in Admin role cannot be deleted
+  createdAt   DateTime   @default(now()) @map("created_at")
+  users       UserRole[]
+
+  @@unique([companyId, name])
+  @@map("roles")
+}
+
+model UserRole {
+  companyId String @map("company_id") @db.Uuid
+  userId    String @map("user_id") @db.Uuid
+  roleId    String @map("role_id") @db.Uuid
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model Team {
+  id        String       @id @default(uuid()) @db.Uuid
+  companyId String       @map("company_id") @db.Uuid
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  leaderId  String?      @map("leader_id") @db.Uuid
+  createdAt DateTime     @default(now()) @map("created_at")
+  members   TeamMember[]
+
+  @@unique([companyId, name])
+  @@map("teams")
+}
+
+model TeamMember {
+  companyId String @map("company_id") @db.Uuid
+  teamId    String @map("team_id") @db.Uuid
+  userId    String @map("user_id") @db.Uuid
+  team      Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([teamId, userId])
+  @@map("team_members")
+}
+
+model Region {
+  id        String       @id @default(uuid()) @db.Uuid
+  companyId String       @map("company_id") @db.Uuid
+  company   Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  state     String?
+  parentId  String?      @map("parent_id") @db.Uuid
+  parent    Region?      @relation("RegionTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children  Region[]     @relation("RegionTree")
+  createdAt DateTime     @default(now()) @map("created_at")
+  users     UserRegion[]
+
+  @@unique([companyId, name])
+  @@map("regions")
+}
+
+model UserRegion {
+  companyId String @map("company_id") @db.Uuid
+  userId    String @map("user_id") @db.Uuid
+  regionId  String @map("region_id") @db.Uuid
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  region    Region @relation(fields: [regionId], references: [id], onDelete: Cascade)
+
+  @@id([userId, regionId])
+  @@map("user_regions")
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  action    String   // e.g. user.create
+  entity    String
+  entityId  String?  @map("entity_id")
+  data      Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([companyId, createdAt])
+  @@map("audit_logs")
+}

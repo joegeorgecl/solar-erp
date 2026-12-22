@@ -1,0 +1,105 @@
+import { useState } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import {
+  AlertTriangle, Boxes, Briefcase, CalendarClock, FileText, Home, LogOut, Menu, MessageCircle, Settings, TrendingUp, UserCheck, Wrench, X,
+} from 'lucide-react';
+import { get } from '../lib/api';
+import { useLogout, useMe } from '../lib/auth';
+import type { Usage } from '../lib/types';
+import { cx } from './ui';
+
+export const MODULE_ICONS: Record<string, typeof Home> = {
+  sales: TrendingUp,
+  operations: Briefcase,
+  coordinator: CalendarClock,
+  documentation: FileText,
+  inventory: Boxes,
+  amc: Wrench,
+  whatsapp: MessageCircle,
+  hr: UserCheck,
+};
+
+export function useUsage() {
+  return useQuery({ queryKey: ['usage'], queryFn: () => get<Usage>('/company/usage') });
+}
+
+const navCls = ({ isActive }: { isActive: boolean }) =>
+  cx('flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition', isActive ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white');
+
+export default function AppLayout() {
+  const { data: me } = useMe();
+  const { data: usage } = useUsage();
+  const logout = useLogout();
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+
+  const enabled = usage?.modules.filter((m) => m.enabled) ?? [];
+  const nearlyFull = usage?.items.filter((i) => i.limit > 0 && i.used / i.limit >= 0.9) ?? [];
+
+  const sidebar = (
+    <div className="flex h-full flex-col bg-slate-900 px-3 py-4">
+      <Link to="/" className="mb-6 flex items-center gap-3 px-2">
+        <div className="grid size-9 place-items-center rounded-lg bg-brand-600 font-bold text-white">{me?.company?.name[0] ?? 'B'}</div>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-semibold text-white">{me?.company?.name}</div>
+          <div className="text-xs text-slate-400">{usage?.plan.name} plan</div>
+        </div>
+      </Link>
+
+      <nav className="flex-1 space-y-1 overflow-y-auto" onClick={() => setOpen(false)}>
+        <NavLink to="/" end className={navCls}><Home className="size-4" /> Home</NavLink>
+        <div className="px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-slate-500">Modules</div>
+        {enabled.map((m) => {
+          const Icon = MODULE_ICONS[m.key] ?? Home;
+          return <NavLink key={m.key} to={`/m/${m.key}`} className={navCls}><Icon className="size-4" /> {m.name}</NavLink>;
+        })}
+        <div className="pt-5" />
+        <NavLink to="/settings" className={navCls}><Settings className="size-4" /> Settings</NavLink>
+      </nav>
+
+      <div className="mt-4 flex items-center gap-3 border-t border-white/10 px-2 pt-4">
+        <div className="grid size-8 shrink-0 place-items-center rounded-full bg-slate-700 text-xs font-semibold text-white">
+          {me?.name.split(' ').map((w) => w[0]).slice(0, 2).join('')}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm text-white">{me?.name}</div>
+          <div className="truncate text-xs text-slate-400">{me?.email}</div>
+        </div>
+        <button onClick={logout} title="Log out" className="rounded p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"><LogOut className="size-4" /></button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex h-full">
+      <aside className="hidden w-64 shrink-0 lg:block">{sidebar}</aside>
+      {open && (
+        <div className="fixed inset-0 z-40 lg:hidden">
+          <div className="absolute inset-0 bg-slate-900/50" onClick={() => setOpen(false)} />
+          <aside className="relative h-full w-64">{sidebar}</aside>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center gap-3 border-b border-slate-200 bg-white px-4 py-3 lg:hidden">
+          <button onClick={() => setOpen(true)} aria-label="Menu" className="rounded p-1 hover:bg-slate-100">{open ? <X /> : <Menu />}</button>
+          <span className="font-semibold">{me?.company?.name}</span>
+        </header>
+
+        {nearlyFull.length > 0 && !loc.pathname.startsWith('/settings/plan') && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-6 py-2.5 text-sm text-amber-900">
+            <AlertTriangle className="size-4" />
+            Your {usage?.plan.name} plan is nearly used up.{' '}
+            {nearlyFull.map((i) => `${i.label}: ${i.used} of ${i.limit}`).join(' · ')}
+            <Link to="/settings/plan" className="ml-auto font-medium underline">View plan & usage</Link>
+          </div>
+        )}
+
+        <main className="flex-1 overflow-y-auto p-6 lg:p-8">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,21 @@
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
+import { AuthController } from './auth/auth.controller';
+import { AuthGuard } from './common/auth';
+import { CompanyController } from './company/company.controller';
+import { RegionsController, TeamsController } from './company/org.controller';
+import { RolesController } from './company/roles.controller';
+import { UsersController } from './company/users.controller';
+import { PlatformController } from './platform/platform.controller';
+import { PrismaModule } from './prisma/prisma.service';
+
+@Module({
+  imports: [
+    PrismaModule,
+    JwtModule.register({ global: true, secret: process.env.JWT_SECRET }),
+  ],
+  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController],
+  providers: [{ provide: APP_GUARD, useClass: AuthGuard }], // every route needs login unless marked @Public()
+})
+export class AppModule {}

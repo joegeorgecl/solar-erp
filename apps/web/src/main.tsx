@@ -1,0 +1,75 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import './index.css';
+import { ToastProvider, Spinner } from './components/ui';
+import { useMe } from './lib/auth';
+import { token } from './lib/api';
+import LoginPage from './pages/LoginPage';
+import AppLayout from './components/AppLayout';
+import PlatformLayout from './components/PlatformLayout';
+import HomePage from './pages/HomePage';
+import ModulePage from './pages/ModulePage';
+import SettingsLayout from './pages/settings/SettingsLayout';
+import ProfilePage from './pages/settings/ProfilePage';
+import OrganisationPage from './pages/settings/OrganisationPage';
+import PlanUsagePage from './pages/settings/PlanUsagePage';
+import UsersPage from './pages/settings/UsersPage';
+import RolesPage from './pages/settings/RolesPage';
+import TeamsPage from './pages/settings/TeamsPage';
+import RegionsPage from './pages/settings/RegionsPage';
+import AuditPage from './pages/settings/AuditPage';
+import CompaniesPage from './pages/platform/CompaniesPage';
+import CompanyDetailPage from './pages/platform/CompanyDetailPage';
+import PlansPage from './pages/platform/PlansPage';
+
+const qc = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
+
+/** Sends people to the right place: login, the platform panel, or their company's app. */
+function Gate({ area, children }: { area: 'user' | 'platform'; children: React.ReactNode }) {
+  const { data, isLoading } = useMe();
+  if (!token.get()) return <Navigate to="/login" replace />;
+  if (isLoading || !data) return <Spinner />;
+  if (data.kind !== area) return <Navigate to={data.kind === 'platform' ? '/platform' : '/'} replace />;
+  return <>{children}</>;
+}
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+
+            <Route path="/platform" element={<Gate area="platform"><PlatformLayout /></Gate>}>
+              <Route index element={<CompaniesPage />} />
+              <Route path="companies/:id" element={<CompanyDetailPage />} />
+              <Route path="plans" element={<PlansPage />} />
+              <Route path="account" element={<div className="max-w-xl"><ProfilePage /></div>} />
+            </Route>
+
+            <Route path="/" element={<Gate area="user"><AppLayout /></Gate>}>
+              <Route index element={<HomePage />} />
+              <Route path="m/:module" element={<ModulePage />} />
+              <Route path="settings" element={<SettingsLayout />}>
+                <Route index element={<Navigate to="profile" replace />} />
+                <Route path="profile" element={<ProfilePage />} />
+                <Route path="organisation" element={<OrganisationPage />} />
+                <Route path="plan" element={<PlanUsagePage />} />
+                <Route path="users" element={<UsersPage />} />
+                <Route path="roles" element={<RolesPage />} />
+                <Route path="teams" element={<TeamsPage />} />
+                <Route path="regions" element={<RegionsPage />} />
+                <Route path="activity" element={<AuditPage />} />
+              </Route>
+            </Route>
+
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </ToastProvider>
+    </QueryClientProvider>
+  </StrictMode>,
+);

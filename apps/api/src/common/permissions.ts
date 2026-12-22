@@ -1,0 +1,59 @@
+// Catalog of modules and permissions. Plans switch modules on/off; roles hold permissions.
+// Add new keys here as modules are built; the Roles screen reads this list.
+
+export const MODULES = [
+  { key: 'sales', name: 'Sales', description: 'Leads, telecalling, visits, targets' },
+  { key: 'operations', name: 'Operations', description: 'Projects and field work' },
+  { key: 'coordinator', name: 'Coordinator', description: 'Project planning' },
+  { key: 'documentation', name: 'Documentation', description: 'Cases and escalations' },
+  { key: 'inventory', name: 'Inventory', description: 'Stores and purchase' },
+  { key: 'amc', name: 'AMC & Service', description: 'Contracts, tickets, complaints' },
+  { key: 'whatsapp', name: 'WhatsApp', description: 'Customer conversations' },
+  { key: 'hr', name: 'HR & Attendance', description: 'Employees and attendance' },
+] as const;
+
+export type ModuleKey = (typeof MODULES)[number]['key'];
+
+export interface PermissionDef {
+  key: string;
+  label: string;
+  group: string;
+  module?: ModuleKey; // only offered when the company's plan includes this module
+}
+
+export const PERMISSIONS: PermissionDef[] = [
+  // Organisation
+  { key: 'company.manage', label: 'Edit organisation details', group: 'Organisation' },
+  { key: 'users.view', label: 'View users', group: 'Organisation' },
+  { key: 'users.manage', label: 'Add, edit and deactivate users', group: 'Organisation' },
+  { key: 'roles.manage', label: 'Manage roles and permissions', group: 'Organisation' },
+  { key: 'teams.manage', label: 'Manage teams', group: 'Organisation' },
+  { key: 'regions.manage', label: 'Manage regions', group: 'Organisation' },
+  { key: 'audit.view', label: 'View activity log', group: 'Organisation' },
+
+  // Sales (Phase 2)
+  { key: 'leads.view_own', label: 'View own leads', group: 'Sales', module: 'sales' },
+  { key: 'leads.view_team', label: "View team's leads", group: 'Sales', module: 'sales' },
+  { key: 'leads.view_all', label: 'View all leads', group: 'Sales', module: 'sales' },
+  { key: 'leads.create', label: 'Create leads', group: 'Sales', module: 'sales' },
+  { key: 'leads.edit', label: 'Edit leads', group: 'Sales', module: 'sales' },
+  { key: 'leads.assign', label: 'Assign and bulk-assign leads', group: 'Sales', module: 'sales' },
+  { key: 'leads.import', label: 'Import leads', group: 'Sales', module: 'sales' },
+  { key: 'leads.delete', label: 'Delete leads', group: 'Sales', module: 'sales' },
+  { key: 'sales.dashboard', label: 'View sales dashboard', group: 'Sales', module: 'sales' },
+  { key: 'sales.settings', label: 'Manage sources, stages and assignment rules', group: 'Sales', module: 'sales' },
+];
+
+export const ALL_PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
+
+// Roles every new company starts with. Admin is a system role and always has every permission.
+export const DEFAULT_ROLES: { name: string; description: string; permissions: string[]; isSystem?: boolean }[] = [
+  { name: 'Admin', description: 'Full access to everything', permissions: ALL_PERMISSION_KEYS, isSystem: true },
+  {
+    name: 'Manager',
+    description: 'Sees the whole team and assigns work',
+    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard'],
+  },
+  { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },
+  { name: 'Telecaller', description: 'Calls and qualifies assigned leads', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },
+];
