@@ -1,0 +1,179 @@
+// Field sales: visits, the working day, GPS and photos.
+import { useQuery } from '@tanstack/react-query';
+import { get, post } from './api';
+import type { Intent, Stage } from './sales';
+
+export type VisitStatus = 'SCHEDULED' | 'CHECKED_IN' | 'COMPLETED' | 'CANCELLED';
+
+export interface Visit {
+  id: string;
+  leadId: string;
+  lead: { id: string; code: string; name: string; phone: string; address: string | null; city: string | null; intent: Intent; siteLat: number | null; siteLng: number | null; stageId: string };
+  assignedToId: string | null;
+  assignedTo: { id: string; name: string; phone: string | null } | null;
+  createdBy: { id: string; name: string } | null;
+  scheduledAt: string;
+  purpose: string;
+  notes: string | null;
+  status: VisitStatus;
+  checkInAt: string | null;
+  checkInLat: number | null;
+  checkInLng: number | null;
+  checkInAccuracy: number | null;
+  checkInDistance: number | null;
+  checkOutAt: string | null;
+  outcome: string | null;
+  remark: string | null;
+  photos: string[];
+  cancelReason: string | null;
+  createdAt: string;
+}
+
+export interface AttendanceDay {
+  id: string;
+  userId: string;
+  date: string;
+  inAt: string;
+  outAt: string | null;
+  late: boolean;
+  locationId: string | null;
+  location?: { name: string } | null;
+  inDistance: number | null;
+  startOdometer: number | null;
+  endOdometer: number | null;
+  routeKm: number | null;
+  note: string | null;
+}
+
+export interface WorkLocation { id: string; name: string; lat: number; lng: number; radius: number; active: boolean }
+
+export interface Today {
+  day: AttendanceDay | null;
+  km: number | null;
+  locations: WorkLocation[];
+  /** field staff: may start anywhere and give odometer readings */
+  field: boolean;
+  anywhere: boolean;
+}
+
+export const VISIT_PURPOSES = ['Site survey', 'Demo', 'Follow-up', 'Document collection', 'Payment collection', 'Installation check', 'Other'];
+export const VISIT_OUTCOMES = ['Met customer', 'Survey done', 'Quote discussed', 'Documents collected', 'Customer not available', 'Rescheduled', 'Not interested'];
+
+export const VISIT_STATUS: Record<VisitStatus, { label: string; color: 'gray' | 'amber' | 'green' | 'red' | 'brand' }> = {
+  SCHEDULED: { label: 'Scheduled', color: 'brand' },
+  CHECKED_IN: { label: 'At site', color: 'amber' },
+  COMPLETED: { label: 'Done', color: 'green' },
+  CANCELLED: { label: 'Cancelled', color: 'gray' },
+};
+
+/** A check-in further than this from the pinned site is shown as a warning (same as the server). */
+export const FAR_M = 500;
+export const distLabel = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`);
+
+export function useToday(enabled = true) {
+  return useQuery({ queryKey: ['attendance-today'], queryFn: () => get<Today>('/attendance/today'), enabled, staleTime: 30_000 });
+}
+
+export interface MyDay { today: Visit[]; overdue: Visit[]; stages: Pick<Stage, 'id' | 'name' | 'color' | 'kind'>[] }
+export function useMyVisits(enabled = true) {
+  return useQuery({ queryKey: ['my-visits'], queryFn: () => get<MyDay>('/sales/visits/my-day'), enabled });
+}
+
+/** Google Maps directions to the site (pinned point if known, else the address). */
+export function directionsLink(l: Visit['lead']) {
+  const dest = l.siteLat != null ? `${l.siteLat},${l.siteLng}` : [l.address, l.city].filter(Boolean).join(', ') || l.name;
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`;
+}
+export const mapLink = (lat: number, lng: number) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+
+// ── GPS ──
+
+export interface Gps { lat: number; lng: number; accuracy: number }
+
+export class GpsError extends Error {}
+
+/** Ask the phone where it is. Rejects with a message a salesperson can act on. */
+export function getPosition(timeoutMs = 20_000): Promise<Gps> {
+  return new Promise((resolve, reject) => {
+    if (!('geolocation' in navigator)) return reject(new GpsError('This browser cannot share your location.'));
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy) }),
+      (e) =>
+        reject(
+          new GpsError(
+            e.code === e.PERMISSION_DENIED
+              ? 'Location is blocked. Allow location for this site in your browser settings, then try again.'
+              : e.code === e.TIMEOUT
+                ? 'Could not get your location in time. Step outside or turn on GPS, then try again.'
+                : 'Could not get your location. Turn on GPS and try again.',
+          ),
+        ),
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 30_000 },
+    );
+  });
+}
+
+// ── Location while on duty ──
+// While the day is on and the app is open, the phone sends its position every few minutes.
+// Points that fail to send (no signal) wait in localStorage and go with the next batch.
+
+const QUEUE = 'babu.pings';
+export const PING_EVERY_MS = 5 * 60_000;
+
+type Point = Gps & { at: string };
+const readQueue = (): Point[] => { try { return JSON.parse(localStorage.getItem(QUEUE) || '[]'); } catch { return []; } };
+
+export async function sendPing() {
+  let points = readQueue();
+  try {
+    const p = await getPosition(15_000);
+    points.push({ ...p, at: new Date().toISOString() });
+  } catch {
+    /* no fix this time; still flush anything queued */
+  }
+  points = points.slice(-100);
+  if (!points.length) return;
+  localStorage.setItem(QUEUE, JSON.stringify(points));
+  try {
+    await post('/attendance/ping', { points });
+    localStorage.removeItem(QUEUE);
+  } catch {
+    /* offline: keep them for next time */
+  }
+}
+
+// ── Photos ──
+
+/** Shrink a camera photo (often 4–8 MB) to a JPEG about 1600 px on the long side. */
+export async function shrinkPhoto(file: File, max = 1600, quality = 0.8): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error('That file is not a photo'));
+      i.src = url;
+    });
+    const scale = Math.min(1, max / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * scale);
+    c.height = Math.round(img.height * scale);
+    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', quality);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function uploadPhoto(file: File): Promise<string> {
+  const data = await shrinkPhoto(file);
+  const { key } = await post<{ key: string }>('/files', { kind: 'visit', data });
+  return key;
+}
+
+/** Files need the login token, so <img src> can't load them directly: fetch, then show as a blob URL. */
+export async function fileUrl(key: string): Promise<string> {
+  const res = await fetch(`/api/files/${key}`, { headers: { Authorization: `Bearer ${localStorage.getItem('babu.token')}` } });
+  if (!res.ok) throw new Error('Could not load the photo');
+  return URL.createObjectURL(await res.blob());
+}

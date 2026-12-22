@@ -13,12 +13,14 @@ if (existsSync(envFile)) {
 
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 import { ErrorsFilter } from './common/errors.filter';
 
 async function bootstrap() {
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not set');
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.useBodyParser('json', { limit: '6mb' }); // visit photos arrive as base64 JSON
   app.setGlobalPrefix('api');
   app.enableCors({ origin: process.env.WEB_ORIGIN?.split(',') ?? true });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));

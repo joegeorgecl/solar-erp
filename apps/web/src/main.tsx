@@ -33,6 +33,10 @@ import QuotePrintPage from './pages/sales/QuotePrintPage';
 import ApprovalsPage from './pages/sales/ApprovalsPage';
 import ProductsPage from './pages/sales/ProductsPage';
 import NumberingPage from './pages/settings/NumberingPage';
+import VisitsPage from './pages/sales/VisitsPage';
+import MyDayPage from './pages/field/MyDayPage';
+import FieldTeamPage from './pages/field/FieldTeamPage';
+import AttendancePage from './pages/field/AttendancePage';
 import CompaniesPage from './pages/platform/CompaniesPage';
 import CompanyDetailPage from './pages/platform/CompanyDetailPage';
 import PlansPage from './pages/platform/PlansPage';
@@ -47,6 +51,9 @@ function Gate({ area, children }: { area: 'user' | 'platform'; children: React.R
   if (data.kind !== area) return <Navigate to={data.kind === 'platform' ? '/platform' : '/'} replace />;
   return <>{children}</>;
 }
+
+// Installable on phones ("Add to Home screen"). The service worker only enables install; it caches nothing.
+if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -81,6 +88,10 @@ createRoot(document.getElementById('root')!).render(
               <Route path="sales/approvals" element={<ApprovalsPage />} />
               <Route path="sales/products" element={<ProductsPage />} />
               <Route path="tasks" element={<TasksPage />} />
+              <Route path="my-day" element={<MyDayPage />} />
+              <Route path="sales/visits" element={<VisitsPage />} />
+              <Route path="sales/field" element={<FieldTeamPage />} />
+              <Route path="attendance" element={<AttendancePage />} />
               <Route path="settings" element={<SettingsLayout />}>
                 <Route index element={<Navigate to="profile" replace />} />
                 <Route path="profile" element={<ProfilePage />} />

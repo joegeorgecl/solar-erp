@@ -166,6 +166,7 @@ export class LeadsController {
         activities: { orderBy: { createdAt: 'desc' }, take: 200, include: { user: { select: { id: true, name: true } } } },
         tasks: { orderBy: [{ status: 'asc' }, { dueAt: 'asc' }], include: { assignedTo: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } } } },
         quotes: { orderBy: { createdAt: 'desc' }, select: { id: true, number: true, title: true, status: true, total: true, createdAt: true } },
+        visits: { orderBy: { scheduledAt: 'desc' }, take: 50, select: { id: true, purpose: true, status: true, scheduledAt: true, checkInAt: true, checkOutAt: true, checkInDistance: true, outcome: true, photos: true, assignedTo: { select: { id: true, name: true } } } },
       });
       // Other leads with the same phone, so duplicates are easy to spot.
       const duplicates = await tx.lead.findMany({

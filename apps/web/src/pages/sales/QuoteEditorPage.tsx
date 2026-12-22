@@ -230,7 +230,7 @@ export default function QuoteEditorPage() {
 
 const taCls = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100';
 
-function LeadPicker({ onPick }: { onPick: (l: { id: string; code: string; name: string }) => void }) {
+export function LeadPicker({ onPick }: { onPick: (l: { id: string; code: string; name: string }) => void }) {
   const [q, setQ] = useState('');
   const res = useQuery({ queryKey: ['lead-pick', q], queryFn: () => get<LeadList>(`/sales/leads?pageSize=8&status=open&q=${encodeURIComponent(q)}`), enabled: q.trim().length > 1 });
   return (

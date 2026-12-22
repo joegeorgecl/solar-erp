@@ -46,6 +46,12 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'quotes.create', label: 'Create and send quotes', group: 'Sales', module: 'sales' },
   { key: 'quotes.approve', label: 'Approve discounts (no discount limit)', group: 'Sales', module: 'sales' },
   { key: 'products.manage', label: 'Manage the price book', group: 'Sales', module: 'sales' },
+  // Field sales (Phase 4)
+  { key: 'visits.manage', label: 'Schedule and assign visits for anyone', group: 'Field sales', module: 'sales' },
+  { key: 'attendance.anywhere', label: 'Start the day away from a work location (field staff)', group: 'Attendance' },
+  { key: 'attendance.view_team', label: "See team's attendance and live location", group: 'Attendance' },
+  { key: 'attendance.view_all', label: "See everyone's attendance and live location", group: 'Attendance' },
+  { key: 'attendance.settings', label: 'Manage work locations and attendance rules', group: 'Attendance' },
   { key: 'tasks.assign', label: 'Give tasks to other people', group: 'Organisation' },
 ];
 
@@ -57,9 +63,9 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   {
     name: 'Manager',
     description: 'Sees the whole team and assigns work',
-    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve'],
+    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve', 'visits.manage', 'attendance.view_team', 'attendance.anywhere'],
     maxDiscount: 10,
   },
-  { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit', 'quotes.create'], maxDiscount: 5 },
+  { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit', 'quotes.create', 'attendance.anywhere'], maxDiscount: 5 },
   { name: 'Telecaller', description: 'Calls and qualifies assigned leads', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },
 ];

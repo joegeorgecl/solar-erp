@@ -57,20 +57,25 @@ model Company {
   quoteTerms        String?       @map("quote_terms") // default terms printed on quotes
   quoteValidityDays Int           @default(15) @map("quote_validity_days")
   timezone          String        @default("Asia/Kolkata") // IANA name; decides what "today" means for this company
+  lateAfter         String?       @map("late_after") // "09:45": a day started after this (company time) counts as late
   status            CompanyStatus @default(ACTIVE)
   planId            String        @map("plan_id") @db.Uuid
   plan              Plan          @relation(fields: [planId], references: [id])
   createdAt         DateTime      @default(now()) @map("created_at")
 
-  users        User[]
-  customFields CustomField[]
-  products     Product[]
-  quotes       Quote[]
-  approvals    ApprovalRequest[]
-  roles        Role[]
-  teams        Team[]
-  regions      Region[]
-  leads        Lead[]
+  users         User[]
+  customFields  CustomField[]
+  products      Product[]
+  quotes        Quote[]
+  approvals     ApprovalRequest[]
+  visits        Visit[]
+  attendance    AttendanceDay[]
+  pings         LocationPing[]
+  workLocations WorkLocation[]
+  roles         Role[]
+  teams         Team[]
+  regions       Region[]
+  leads         Lead[]
 
   @@map("companies")
 }
@@ -109,6 +114,10 @@ model User {
   approvedQuotes    Quote[]           @relation("QuoteApprover")
   approvalRequests  ApprovalRequest[] @relation("ApprovalRequester")
   approvalDecisions ApprovalRequest[] @relation("ApprovalDecider")
+  visits            Visit[]           @relation("VisitAssignee")
+  scheduledVisits   Visit[]           @relation("VisitCreator")
+  attendance        AttendanceDay[]
+  pings             LocationPing[]
 
   @@index([companyId])
   @@map("users")
@@ -278,11 +287,14 @@ model Lead {
   closedAt       DateTime?      @map("closed_at")
   lostReason     String?        @map("lost_reason")
   custom         Json           @default("{}") // company-defined fields (Phase 3)
+  siteLat        Float?         @map("site_lat") // pinned at the first visit check-in
+  siteLng        Float?         @map("site_lng")
   createdAt      DateTime       @default(now()) @map("created_at")
   updatedAt      DateTime       @updatedAt @map("updated_at")
   activities     LeadActivity[]
   tasks          Task[]
   quotes         Quote[]
+  visits         Visit[]
 
   @@unique([companyId, code])
   @@index([companyId, stageId])
@@ -521,4 +533,111 @@ model ApprovalRequest {
 
   @@index([companyId, status])
   @@map("approval_requests")
+}
+
+// ───────── Field sales and attendance (Phase 4) ─────────
+
+enum VisitStatus {
+  SCHEDULED
+  CHECKED_IN
+  COMPLETED
+  CANCELLED
+}
+
+/// A planned trip to a customer's site. Check-in and check-out record where the person was.
+model Visit {
+  id              String      @id @default(uuid()) @db.Uuid
+  companyId       String      @map("company_id") @db.Uuid
+  company         Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  leadId          String      @map("lead_id") @db.Uuid
+  lead            Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  assignedToId    String?     @map("assigned_to_id") @db.Uuid
+  assignedTo      User?       @relation("VisitAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdById     String?     @map("created_by_id") @db.Uuid
+  createdBy       User?       @relation("VisitCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  scheduledAt     DateTime    @map("scheduled_at")
+  purpose         String // Site survey, Demo, Follow-up…
+  notes           String? // instructions for the person going
+  status          VisitStatus @default(SCHEDULED)
+  checkInAt       DateTime?   @map("check_in_at")
+  checkInLat      Float?      @map("check_in_lat")
+  checkInLng      Float?      @map("check_in_lng")
+  checkInAccuracy Float?      @map("check_in_accuracy") // metres, as reported by the phone
+  checkInDistance Int?        @map("check_in_distance") // metres from the lead's pinned site
+  checkOutAt      DateTime?   @map("check_out_at")
+  checkOutLat     Float?      @map("check_out_lat")
+  checkOutLng     Float?      @map("check_out_lng")
+  outcome         String?
+  remark          String?
+  photos          String[] // file keys
+  cancelReason    String?     @map("cancel_reason")
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  @@index([companyId, scheduledAt])
+  @@index([companyId, assignedToId, status])
+  @@index([companyId, leadId])
+  @@map("visits")
+}
+
+/// One working day of one person: start and end with GPS, plus odometer for field staff.
+model AttendanceDay {
+  id            String        @id @default(uuid()) @db.Uuid
+  companyId     String        @map("company_id") @db.Uuid
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId        String        @map("user_id") @db.Uuid
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date          DateTime      @db.Date // the company-local day
+  inAt          DateTime      @map("in_at")
+  inLat         Float?        @map("in_lat")
+  inLng         Float?        @map("in_lng")
+  inAccuracy    Float?        @map("in_accuracy")
+  locationId    String?       @map("location_id") @db.Uuid // work location they started at, if inside one
+  location      WorkLocation? @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  inDistance    Int?          @map("in_distance") // metres to the nearest work location
+  late          Boolean       @default(false)
+  startOdometer Int?          @map("start_odometer")
+  outAt         DateTime?     @map("out_at")
+  outLat        Float?        @map("out_lat")
+  outLng        Float?        @map("out_lng")
+  endOdometer   Int?          @map("end_odometer")
+  routeKm       Float?        @map("route_km") // from GPS points, worked out at day end
+  note          String?
+
+  @@unique([companyId, userId, date])
+  @@index([companyId, date])
+  @@map("attendance_days")
+}
+
+/// A GPS point sent by the phone while someone is on duty (and at every check-in/out).
+model LocationPing {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  at        DateTime
+  lat       Float
+  lng       Float
+  accuracy  Float?
+  kind      String   @default("ping") // ping, day_in, day_out, visit_in, visit_out
+
+  @@index([companyId, userId, at])
+  @@map("location_pings")
+}
+
+/// Office, warehouse or other place where people may start their day. Radius in metres.
+model WorkLocation {
+  id         String          @id @default(uuid()) @db.Uuid
+  companyId  String          @map("company_id") @db.Uuid
+  company    Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name       String
+  lat        Float
+  lng        Float
+  radius     Int             @default(200)
+  active     Boolean         @default(true)
+  createdAt  DateTime        @default(now()) @map("created_at")
+  attendance AttendanceDay[]
+
+  @@map("work_locations")
 }

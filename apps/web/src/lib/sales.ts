@@ -102,6 +102,9 @@ export interface LeadDetail extends Lead {
   tasks: Task[];
   duplicates: { id: string; code: string; name: string; stage: { name: string }; createdAt: string }[];
   quotes: { id: string; number: string; title: string | null; status: import('./quotes').QuoteStatus; total: number; createdAt: string }[];
+  visits: { id: string; purpose: string; status: import('./field').VisitStatus; scheduledAt: string; checkInAt: string | null; checkOutAt: string | null; checkInDistance: number | null; outcome: string | null; photos: string[]; assignedTo: { id: string; name: string } | null }[];
+  siteLat: number | null;
+  siteLng: number | null;
 }
 
 export interface LeadList {

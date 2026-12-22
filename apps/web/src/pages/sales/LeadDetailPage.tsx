@@ -7,7 +7,9 @@ import {
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, Select, Spinner, cx, fmtDate, inr, useToast } from '../../components/ui';
 import { del, get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
-import { CALL_OUTCOMES, followUpLabel, fromLocalInput, showCustom, stageColor, telLink, toLocalInput, useSalesMeta, waLink, type Activity, type Intent, type LeadDetail, type Task } from '../../lib/sales';
+import { CALL_OUTCOMES, followUpLabel, fromLocalInput, showCustom, stageColor, toLocalInput, useSalesMeta, waLink, type Activity, type Intent, type LeadDetail, type Task } from '../../lib/sales';
+import { mapLink } from '../../lib/field';
+import { ScheduleVisitModal, startCall, VisitDetailModal, VisitStatusBadge } from '../../components/field';
 import { STATUS, money } from '../../lib/quotes';
 import LeadForm from './LeadForm';
 import { IntentBadge, StageBadge } from './LeadsPage';
@@ -16,6 +18,7 @@ export default function LeadDetailPage() {
   const { id } = useParams();
   const nav = useNavigate();
   const can = useCan();
+  const { data: me } = useMe();
   const qc = useQueryClient();
   const toast = useToast();
   const { data: meta } = useSalesMeta();
@@ -72,7 +75,7 @@ export default function LeadDetailPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href={telLink(l.phone)}><Button variant="secondary"><Phone className="size-4" /> Call</Button></a>
+          <Button variant="secondary" onClick={() => startCall(l)}><Phone className="size-4" /> Call</Button>
           <a href={waLink(l.phone)} target="_blank" rel="noreferrer"><Button variant="secondary"><MessageCircle className="size-4" /> WhatsApp</Button></a>
           {can('leads.edit') && <Button variant="secondary" onClick={() => setEditing(true)}><PencilLine className="size-4" /> Edit</Button>}
           {can('leads.delete') && <Button variant="danger" title="Delete lead" onClick={() => confirm(`Delete ${l.code} ${l.name}? Its history is deleted too. This cannot be undone.`) && remove.mutate()}><Trash2 className="size-4" /></Button>}
@@ -147,6 +150,7 @@ export default function LeadDetailPage() {
             </div>
           </Card>
 
+          {me?.modules?.includes('sales') && <VisitsCard lead={l} />}
           <QuotesCard lead={l} />
           <TasksCard lead={l} onChange={refresh} />
         </div>
@@ -310,6 +314,38 @@ function Timeline({ items }: { items: Activity[] }) {
         );
       })}
     </ol>
+  );
+}
+
+function VisitsCard({ lead }: { lead: LeadDetail }) {
+  const [scheduling, setScheduling] = useState(false);
+  const [viewing, setViewing] = useState<string | null>(null);
+  return (
+    <Card className="p-5">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="font-semibold">Visits</h2>
+        <Button variant="ghost" onClick={() => setScheduling(true)}><Plus className="size-4" /> Schedule</Button>
+      </div>
+      {!lead.visits.length && <p className="text-sm text-slate-500">No visits yet.</p>}
+      <ul className="space-y-1">
+        {lead.visits.map((v) => (
+          <li key={v.id}>
+            <button onClick={() => setViewing(v.id)} className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-slate-50">
+              <span>
+                <span className="font-medium">{v.purpose}</span>
+                <span className="block text-xs text-slate-500">{fmtDate(v.checkInAt ?? v.scheduledAt)}{v.assignedTo && ` · ${v.assignedTo.name}`}{v.photos.length > 0 && ` · ${v.photos.length} photo${v.photos.length > 1 ? 's' : ''}`}</span>
+              </span>
+              <VisitStatusBadge v={v} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {lead.siteLat != null && (
+        <a href={mapLink(lead.siteLat, lead.siteLng!)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-brand-600 hover:underline"><MapPin className="size-3.5" /> Site location on map</a>
+      )}
+      <ScheduleVisitModal open={scheduling} onClose={() => setScheduling(false)} lead={lead} />
+      <VisitDetailModal id={viewing} onClose={() => setViewing(null)} />
+    </Card>
   );
 }
 
