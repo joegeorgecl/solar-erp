@@ -9,12 +9,13 @@ import { Photo } from '../../components/field';
 import { del, get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
 import MaterialsTab from '../inv/MaterialsTab';
+import ServiceTab from '../amc/ServiceTab';
 import { mapLink, openFile, shrinkPhoto, uploadDocument } from '../../lib/field';
 import {
   dateInput, PAY_MODES, PROJECT_STATUS, rupees, shortDate, todayKey, TRACK_LABEL, useOpsMeta, type Issue, type Payment, type Project, type Step, type Track,
 } from '../../lib/ops';
 
-type Tab = 'progress' | 'overview' | 'materials' | 'payments' | 'issues' | 'documents' | 'history';
+type Tab = 'progress' | 'overview' | 'materials' | 'service' | 'payments' | 'issues' | 'documents' | 'history';
 
 /** Photos for steps and issues: shrunk in the browser, stored as project files. */
 export async function uploadProjectPhoto(file: File) {
@@ -39,6 +40,7 @@ export default function ProjectDetailPage() {
   const { data: me } = useMe();
   const can = useCan();
   const invOn = !!me?.modules?.includes('inventory') && can('inventory.view', 'boq.manage', 'dispatch.manage');
+  const amcOn = !!me?.modules?.includes('amc') && can('amc.view', 'amc.manage', 'tickets.raise');
   const { data: p, isError } = useQuery({ queryKey: ['project', id], queryFn: () => get<Project>(`/ops/projects/${id}`) });
   const [dialog, setDialog] = useState<'edit' | 'hold' | 'cancel' | 'issue' | null>(null);
 
@@ -54,7 +56,7 @@ export default function ProjectDetailPage() {
   const done = p.steps.filter((s) => s.status !== 'PENDING').length;
   const openIssues = p.issues.filter((i) => i.status === 'OPEN').length;
   const pendingPay = p.payments.filter((x) => x.status === 'PENDING').length;
-  const TABS: [Tab, string, number?][] = [['progress', 'Progress'], ['overview', 'Overview'], ...(invOn ? [['materials', 'Materials'] as [Tab, string]] : []), ['payments', 'Payments', pendingPay], ['issues', 'Issues', openIssues], ['documents', 'Documents'], ['history', 'History']];
+  const TABS: [Tab, string, number?][] = [['progress', 'Progress'], ['overview', 'Overview'], ...(invOn ? [['materials', 'Materials'] as [Tab, string]] : []), ['payments', 'Payments', pendingPay], ['issues', 'Issues', openIssues], ['documents', 'Documents'], ...(amcOn ? [['service', 'Service'] as [Tab, string]] : []), ['history', 'History']];
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
@@ -108,6 +110,7 @@ export default function ProjectDetailPage() {
       {tab === 'progress' && <Progress p={p} />}
       {tab === 'overview' && <Overview p={p} />}
       {tab === 'materials' && invOn && <MaterialsTab projectId={p.id} />}
+      {tab === 'service' && amcOn && <ServiceTab project={p} />}
       {tab === 'payments' && <Payments p={p} />}
       {tab === 'issues' && <Issues p={p} onRaise={() => setDialog('issue')} />}
       {tab === 'documents' && <Documents p={p} />}

@@ -10,6 +10,7 @@ import { PrismaService, Tx } from '../prisma/prisma.service';
 import { leadScope } from '../sales/scope';
 import { createProject, ensureOpsDefaults, event, isLocked, paidTotal, PaymentStage, projectScope, settleStatus, syncTriggers, today } from './workflow';
 import { releaseProject } from '../inventory/stock';
+import { cancelPlannedAmcs } from '../amc/amc';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -328,6 +329,7 @@ export class ProjectsController {
         await tx.project.update({ where: { id }, data: { status: 'CANCELLED', cancelReason: reason } });
         await tx.dispatch.updateMany({ where: { projectId: id, status: { in: ['PACKING', 'READY'] } }, data: { status: 'CANCELLED' } });
         await releaseProject(tx, auth.companyId, id, auth.id, 'Project cancelled');
+        await cancelPlannedAmcs(tx, id);
         await event(tx, auth.companyId, id, auth.id, `Cancelled: ${reason}`);
       }
       await notify(tx, auth.companyId, auth.id, [p.managerId], { kind: 'project_status', title: `Project ${p.code} ${dto.action === 'hold' ? 'put on hold' : dto.action === 'resume' ? 'resumed' : 'cancelled'}`, body: reason, link: `/ops/projects/${id}` });

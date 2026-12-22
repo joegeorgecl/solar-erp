@@ -5,6 +5,7 @@ import { dayKey } from '../common/dates';
 import { notify, usersWithPermission } from '../common/notify';
 import { nextCode } from '../common/numbering';
 import { Tx } from '../prisma/prisma.service';
+import { OPEN_TICKET, startPlannedAmcs, ticketEvent } from '../amc/amc';
 
 export const TRACKS = ['work', 'docs'] as const;
 export type Track = (typeof TRACKS)[number];
@@ -251,6 +252,7 @@ export async function settleStatus(tx: Tx, companyId: string, projectId: string,
     await event(tx, companyId, projectId, actorId, 'Project completed: every step is done');
     const managers = [p.managerId, ...(await usersWithPermission(tx, 'projects.manage'))].filter((x): x is string => !!x);
     await notify(tx, companyId, actorId, [...new Set(managers)], { kind: 'project_completed', title: `Project ${p.code} completed`, body: p.name, link: `/ops/projects/${p.id}` });
+    await startPlannedAmcs(tx, companyId, projectId, actorId);
   } else if (p.status === 'COMPLETED' && !allDone) {
     await tx.project.update({ where: { id: projectId }, data: { status: 'ACTIVE', completedAt: null } });
     await event(tx, companyId, projectId, actorId, 'Project reopened: a step is pending again');
@@ -261,15 +263,16 @@ const OPEN_PROJECT = { status: { in: ['ACTIVE', 'ON_HOLD'] as ('ACTIVE' | 'ON_HO
 
 /** What a person still has on their plate in running projects. */
 export async function openWork(tx: Tx, userId: string) {
-  const [steps, projects, issues] = await Promise.all([
+  const [steps, projects, issues, tickets] = await Promise.all([
     tx.projectStep.count({ where: { ownerId: userId, status: 'PENDING', project: OPEN_PROJECT } }),
     tx.project.count({ where: { managerId: userId, ...OPEN_PROJECT } }),
     tx.projectIssue.count({ where: { assignedToId: userId, status: 'OPEN', project: OPEN_PROJECT } }),
+    tx.serviceTicket.count({ where: { assignedToId: userId, status: { in: [...OPEN_TICKET] } } }),
   ]);
-  return { steps, projects, issues, total: steps + projects + issues };
+  return { steps, projects, issues, tickets, total: steps + projects + issues + tickets };
 }
 
-/** Move a leaving person's open steps, managed projects and open issues to someone else, or leave them unassigned (toId null). */
+/** Move a leaving person's open steps, managed projects, open issues and service tickets to someone else, or leave them unassigned (toId null). */
 export async function handOverWork(tx: Tx, companyId: string, actorId: string, fromId: string, toId: string | null) {
   const [from, to] = await Promise.all([
     tx.user.findUniqueOrThrow({ where: { id: fromId }, select: { name: true } }),
@@ -281,15 +284,22 @@ export async function handOverWork(tx: Tx, companyId: string, actorId: string, f
   await tx.projectStep.updateMany({ where: { id: { in: steps.map((s) => s.id) } }, data: { ownerId: toId } });
   await tx.project.updateMany({ where: { id: { in: managed.map((p) => p.id) } }, data: { managerId: toId } });
   await tx.projectIssue.updateMany({ where: { id: { in: issues.map((i) => i.id) } }, data: { assignedToId: toId } });
+  // Service tickets keep their visit date with the new person; with nobody to take them they go back to the queue.
+  const tickets = await tx.serviceTicket.findMany({ where: { assignedToId: fromId, status: { in: [...OPEN_TICKET] } }, select: { id: true } });
+  await tx.serviceTicket.updateMany({
+    where: { id: { in: tickets.map((t) => t.id) } },
+    data: toId ? { assignedToId: toId } : { assignedToId: null, scheduledFor: null, status: 'OPEN', rescheduleNote: null },
+  });
+  for (const t of tickets) await ticketEvent(tx, companyId, t.id, actorId, to ? `${from.name} left; handed over to ${to.name}` : `${from.name} left; back in the queue`);
 
   const projectIds = [...new Set([...steps.map((s) => s.projectId), ...managed.map((p) => p.id), ...issues.map((i) => i.projectId)])];
   const text = to ? `${from.name}'s work handed over to ${to.name}` : `${from.name} left; their work is now unassigned`;
   for (const pid of projectIds) await event(tx, companyId, pid, actorId, text);
-  if (toId && projectIds.length) {
-    const parts = [steps.length && `${steps.length} step${steps.length > 1 ? 's' : ''}`, managed.length && `${managed.length} project${managed.length > 1 ? 's' : ''} to manage`, issues.length && `${issues.length} open issue${issues.length > 1 ? 's' : ''}`].filter(Boolean);
-    await notify(tx, companyId, actorId, [toId], { kind: 'handover', title: `You took over ${from.name}'s work`, body: parts.join(', '), link: '/ops/projects' });
+  if (toId && (projectIds.length || tickets.length)) {
+    const parts = [steps.length && `${steps.length} step${steps.length > 1 ? 's' : ''}`, managed.length && `${managed.length} project${managed.length > 1 ? 's' : ''} to manage`, issues.length && `${issues.length} open issue${issues.length > 1 ? 's' : ''}`, tickets.length && `${tickets.length} service ticket${tickets.length > 1 ? 's' : ''}`].filter(Boolean);
+    await notify(tx, companyId, actorId, [toId], { kind: 'handover', title: `You took over ${from.name}'s work`, body: parts.join(', '), link: projectIds.length ? '/ops/projects' : '/' });
   }
-  return { steps: steps.length, projects: managed.length, issues: issues.length };
+  return { steps: steps.length, projects: managed.length, issues: issues.length, tickets: tickets.length };
 }
 
 /**

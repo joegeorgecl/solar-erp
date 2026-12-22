@@ -80,13 +80,19 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'po.approve', label: 'Approve purchase orders above the limit', group: 'Purchase', module: 'inventory' },
   { key: 'po.receive', label: 'Receive goods against purchase orders', group: 'Purchase', module: 'inventory' },
   { key: 'inventory.settings', label: 'Manage warehouses and purchase rules', group: 'Inventory', module: 'inventory' },
+
+  // AMC & service (Phase 8). Anyone can work the tickets given to them.
+  { key: 'amc.view', label: 'See AMC contracts, all tickets and complaints', group: 'AMC & service', module: 'amc' },
+  { key: 'amc.manage', label: 'Add, renew and cancel AMCs; manage packages, ticket types and service rules', group: 'AMC & service', module: 'amc' },
+  { key: 'tickets.raise', label: 'Raise service tickets and log complaints', group: 'AMC & service', module: 'amc' },
+  { key: 'tickets.assign', label: 'Assign, reschedule, cancel and reopen tickets', group: 'AMC & service', module: 'amc' },
 ];
 
 export const ALL_PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
 
 /** Operations roles; also added to existing companies by the Phase 6 migration (keep the two in step). */
 export const OPS_ROLES: { name: string; description: string; permissions: string[] }[] = [
-  { name: 'Project Manager', description: 'Runs projects from order to completion', permissions: ['users.view', 'projects.view_all', 'projects.manage', 'ops.reports', 'payments.log', 'claims.approve', 'claims.raise_for_others', 'tasks.assign', 'attendance.view_team', 'attendance.anywhere', 'inventory.view', 'boq.manage'] },
+  { name: 'Project Manager', description: 'Runs projects from order to completion', permissions: ['users.view', 'projects.view_all', 'projects.manage', 'ops.reports', 'payments.log', 'claims.approve', 'claims.raise_for_others', 'tasks.assign', 'attendance.view_team', 'attendance.anywhere', 'inventory.view', 'boq.manage', 'amc.view', 'tickets.raise'] },
   { name: 'Technician', description: 'Does the site work given to them', permissions: ['attendance.anywhere'] },
   { name: 'Accounts', description: 'Confirms payments and pays claims', permissions: ['projects.view_all', 'payments.log', 'payments.confirm', 'claims.pay', 'ops.reports'] },
 ];
@@ -95,6 +101,12 @@ export const OPS_ROLES: { name: string; description: string; permissions: string
 export const INVENTORY_ROLES: { name: string; description: string; permissions: string[] }[] = [
   { name: 'Store Keeper', description: 'Runs the warehouse: receipts, dispatches, returns', permissions: ['inventory.view', 'items.manage', 'stock.adjust', 'boq.manage', 'dispatch.manage', 'po.receive', 'attendance.anywhere'] },
   { name: 'Purchase Officer', description: 'Buys material and looks after vendors', permissions: ['inventory.view', 'items.manage', 'po.create'] },
+];
+
+/** AMC & service roles; also added by the Phase 8 migration (keep the two in step). */
+export const SERVICE_ROLES: { name: string; description: string; permissions: string[] }[] = [
+  { name: 'Service Manager', description: 'Runs AMCs, service visits and complaints', permissions: ['users.view', 'amc.view', 'amc.manage', 'tickets.raise', 'tickets.assign', 'attendance.view_team', 'attendance.anywhere'] },
+  { name: 'Service Desk', description: 'Takes customer calls and logs complaints', permissions: ['amc.view', 'tickets.raise'] },
 ];
 
 // Roles every new company starts with. Admin is a system role and always has every permission.
@@ -110,4 +122,5 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   { name: 'Telecaller', description: 'Calls and qualifies assigned leads', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },
   ...OPS_ROLES,
   ...INVENTORY_ROLES,
+  ...SERVICE_ROLES,
 ];

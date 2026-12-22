@@ -126,10 +126,10 @@ non-solar company can use the same flow with its own steps.
 ### AMC & service
 | Page | What it is for | Status |
 |---|---|---|
-| Completed projects | AMC active / expiring / none | ⬜ |
-| AMC contracts | Packages, start on completion, renewals | ⬜ |
-| Tickets | Planned service visits: open, unassigned, overdue | ⬜ |
-| Complaints | Customer complaints, repeat issues | ⬜ |
+| Completed projects | AMC active / expiring / none | ✅ (with "Add AMC"; also a Service tab on every project) |
+| AMC contracts | Packages, start on completion, renewals | ✅ (visit plan per contract; visits raised as tickets a set number of days before due; cancel) |
+| Tickets | Planned service visits: open, unassigned, overdue | ✅ (assign with a date, start, "can't make it", close with notes and photos, reopen; visits in My day) |
+| Complaints | Customer complaints, repeat issues | ✅ (repeat window in AMC settings; shows who sold the system) |
 
 ### HR
 | Page | What it is for | Status |
@@ -155,6 +155,6 @@ non-solar company can use the same flow with its own steps.
 | 5 | Price book upgrade, leaderboard, targets, incentives, monitoring page, visit calendar, order-closure approval | ✅ done |
 | 6 | Workflow templates, projects with two tracks, planner, customer payments, payouts & claims, ops KPI and reports, technician jobs in My day | ✅ done |
 | 7 | Items, warehouses, ledger, BOQ, demand planning, POs, vendors, dispatch & delivery, stock away, project cost | ✅ done |
-| 8 | AMC contracts, tickets, complaints | After-sales |
+| 8 | AMC contracts, tickets, complaints, AMC settings (packages, ticket types, issue categories, rules) | ✅ done (AMC visit forms left for later) |
 | 9 | Employees, corrections, holidays, weekly offs, pay period | HR |
 | 10 | WhatsApp inbox and automations, Meta lead ads, accounting | Integrations |

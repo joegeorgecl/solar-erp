@@ -49,6 +49,10 @@ import DispatchPage from './pages/inv/DispatchPage';
 import { PoDetailPage, PoFormPage, PosPage, VendorsPage } from './pages/inv/PurchasePages';
 import { DemandPage, InvDashboardPage, StockAwayPage } from './pages/inv/InvPages';
 import { CostPage, InvReportsPage, InvSettingsPage } from './pages/inv/CostReportsSettings';
+import { TicketsPage } from './pages/amc/TicketsPage';
+import { TicketDetailPage } from './pages/amc/TicketDetailPage';
+import { CompletedProjectsPage, ContractDetailPage, ContractsPage } from './pages/amc/ContractsPage';
+import { AmcSettingsPage } from './pages/amc/AmcSettingsPage';
 import FieldTeamPage from './pages/field/FieldTeamPage';
 import AttendancePage from './pages/field/AttendancePage';
 import NotificationsPage from './pages/NotificationsPage';
@@ -124,6 +128,13 @@ createRoot(document.getElementById('root')!).render(
               <Route path="inv/cost" element={<CostPage />} />
               <Route path="inv/reports" element={<InvReportsPage />} />
               <Route path="inv/settings" element={<InvSettingsPage />} />
+              <Route path="amc/tickets" element={<TicketsPage />} />
+              <Route path="amc/tickets/:id" element={<TicketDetailPage />} />
+              <Route path="amc/complaints" element={<TicketsPage key="complaints" complaints />} />
+              <Route path="amc/contracts" element={<ContractsPage />} />
+              <Route path="amc/contracts/:id" element={<ContractDetailPage />} />
+              <Route path="amc/projects" element={<CompletedProjectsPage />} />
+              <Route path="amc/settings" element={<AmcSettingsPage />} />
               <Route path="ops/projects" element={<ProjectsPage />} />
               <Route path="ops/projects/:id" element={<ProjectDetailPage />} />
               <Route path="ops/planner" element={<PlannerPage />} />

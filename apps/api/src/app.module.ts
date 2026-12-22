@@ -31,13 +31,15 @@ import { ItemsController } from './inventory/items.controller';
 import { StockController } from './inventory/stock.controller';
 import { PoController } from './inventory/po.controller';
 import { MaterialsController } from './inventory/materials.controller';
+import { AmcController } from './amc/amc.controller';
+import { TicketsController } from './amc/tickets.controller';
 
 @Module({
   imports: [
     PrismaModule,
     JwtModule.register({ global: true, secret: process.env.JWT_SECRET }),
   ],
-  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, PriceBooksController, QuotesController, ApprovalsController, OrdersController, PerformanceController, TargetsController, IncentivesController, VisitsController, AttendanceController, FilesController, NotificationsController, ProjectsController, TemplatesController, MoneyController, OpsReportsController, ItemsController, StockController, PoController, MaterialsController],
+  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, PriceBooksController, QuotesController, ApprovalsController, OrdersController, PerformanceController, TargetsController, IncentivesController, VisitsController, AttendanceController, FilesController, NotificationsController, ProjectsController, TemplatesController, MoneyController, OpsReportsController, ItemsController, StockController, PoController, MaterialsController, AmcController, TicketsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }], // every route needs login unless marked @Public()
 })
 export class AppModule {}

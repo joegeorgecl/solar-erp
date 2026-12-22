@@ -47,24 +47,26 @@ enum CompanyStatus {
 }
 
 model Company {
-  id                String        @id @default(uuid()) @db.Uuid
-  code              String        @unique // short code used in document numbers, e.g. ABC
-  name              String
-  email             String?
-  phone             String?
-  address           String?
-  gstin             String?
-  quoteTerms        String?       @map("quote_terms") // default terms printed on quotes
-  quoteValidityDays Int           @default(15) @map("quote_validity_days")
-  timezone          String        @default("Asia/Kolkata") // IANA name; decides what "today" means for this company
-  lateAfter         String?       @map("late_after") // "09:45": a day started after this (company time) counts as late
-  closureApproval   Boolean       @default(false) @map("closure_approval") // winning an order needs an approver's yes
-  closureDocs       String[]      @default([]) @map("closure_docs") // documents asked for when closing an order
-  poApprovalAbove   Decimal?      @default(50000) @map("po_approval_above") @db.Decimal(14, 2) // POs with a total above this need approval; null = never
-  status            CompanyStatus @default(ACTIVE)
-  planId            String        @map("plan_id") @db.Uuid
-  plan              Plan          @relation(fields: [planId], references: [id])
-  createdAt         DateTime      @default(now()) @map("created_at")
+  id                  String        @id @default(uuid()) @db.Uuid
+  code                String        @unique // short code used in document numbers, e.g. ABC
+  name                String
+  email               String?
+  phone               String?
+  address             String?
+  gstin               String?
+  quoteTerms          String?       @map("quote_terms") // default terms printed on quotes
+  quoteValidityDays   Int           @default(15) @map("quote_validity_days")
+  timezone            String        @default("Asia/Kolkata") // IANA name; decides what "today" means for this company
+  lateAfter           String?       @map("late_after") // "09:45": a day started after this (company time) counts as late
+  closureApproval     Boolean       @default(false) @map("closure_approval") // winning an order needs an approver's yes
+  closureDocs         String[]      @default([]) @map("closure_docs") // documents asked for when closing an order
+  poApprovalAbove     Decimal?      @default(50000) @map("po_approval_above") @db.Decimal(14, 2) // POs with a total above this need approval; null = never
+  repeatComplaintDays Int           @default(30) @map("repeat_complaint_days") // a complaint within this many days of the site's last one is a repeat
+  visitLeadDays       Int           @default(7) @map("visit_lead_days") // AMC visit tickets are raised this many days before they fall due
+  status              CompanyStatus @default(ACTIVE)
+  planId              String        @map("plan_id") @db.Uuid
+  plan                Plan          @relation(fields: [planId], references: [id])
+  createdAt           DateTime      @default(now()) @map("created_at")
 
   users         User[]
   customFields  CustomField[]
@@ -98,6 +100,12 @@ model Company {
   dispatches    Dispatch[]
   dispLines     DispatchLine[]
   stockReturns  StockReturn[]
+  serviceTypes  ServiceType[]
+  amcPackages   AmcPackage[]
+  amcContracts  AmcContract[]
+  amcVisits     AmcVisit[]
+  tickets       ServiceTicket[]
+  ticketEvents  TicketEvent[]
   roles         Role[]
   teams         Team[]
   regions       Region[]
@@ -162,6 +170,11 @@ model User {
   dispatches        Dispatch[]        @relation("DispatchCreator")
   loggedReturns     StockReturn[]     @relation("ReturnLogger")
   checkedReturns    StockReturn[]     @relation("ReturnChecker")
+  createdAmcs       AmcContract[]     @relation("AmcCreator")
+  assignedTickets   ServiceTicket[]   @relation("TicketAssignee")
+  raisedTickets     ServiceTicket[]   @relation("TicketRaiser")
+  closedTickets     ServiceTicket[]   @relation("TicketCloser")
+  ticketEvents      TicketEvent[]
 
   @@index([companyId])
   @@map("users")
@@ -876,6 +889,8 @@ model Project {
   dispatches     Dispatch[]
   stockMoves     StockMove[]
   returns        StockReturn[]
+  amcs           AmcContract[]
+  tickets        ServiceTicket[]
 
   @@unique([companyId, code])
   @@index([companyId, status])
@@ -1371,4 +1386,189 @@ model StockReturn {
 
   @@index([companyId, status])
   @@map("stock_returns")
+}
+
+// ───────── AMC & service ─────────
+
+/**
+ * Ticket types (kind "type") and issue categories (kind "issue"); keys never change once used.
+ */
+model ServiceType {
+  id        String  @id @default(uuid()) @db.Uuid
+  companyId String  @map("company_id") @db.Uuid
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  kind      String // type | issue
+  key       String
+  name      String
+  inPackage Boolean @default(false) @map("in_package") // types only: can be counted as visits in an AMC package
+  active    Boolean @default(true)
+  sortOrder Int     @default(0) @map("sort_order")
+
+  @@unique([companyId, kind, key])
+  @@map("service_types")
+}
+
+/**
+ * What an AMC includes: a term and a number of visits of each type.
+ */
+model AmcPackage {
+  id          String        @id @default(uuid()) @db.Uuid
+  companyId   String        @map("company_id") @db.Uuid
+  company     Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  termMonths  Int           @map("term_months")
+  price       Decimal?      @db.Decimal(14, 2) // excl. GST
+  visits      Json          @default("{}") // { typeKey: count }
+  description String?
+  active      Boolean       @default(true)
+  createdAt   DateTime      @default(now()) @map("created_at")
+  contracts   AmcContract[]
+
+  @@unique([companyId, name])
+  @@map("amc_packages")
+}
+
+enum AmcStatus {
+  PLANNED // starts when its project is completed
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+/**
+ * An annual maintenance contract for one site; the package is copied so later package edits do not change it.
+ */
+model AmcContract {
+  id            String          @id @default(uuid()) @db.Uuid
+  companyId     String          @map("company_id") @db.Uuid
+  company       Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code          String
+  projectId     String          @map("project_id") @db.Uuid
+  project       Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  packageId     String?         @map("package_id") @db.Uuid
+  package       AmcPackage?     @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  packageName   String          @map("package_name")
+  termMonths    Int             @map("term_months")
+  price         Decimal?        @db.Decimal(14, 2)
+  visits        Json            @default("{}")
+  status        AmcStatus
+  startDate     DateTime?       @map("start_date") @db.Date
+  endDate       DateTime?       @map("end_date") @db.Date
+  notes         String?
+  renewedFromId String?         @map("renewed_from_id") @db.Uuid
+  cancelReason  String?         @map("cancel_reason")
+  createdById   String?         @map("created_by_id") @db.Uuid
+  createdBy     User?           @relation("AmcCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime        @default(now()) @map("created_at")
+  schedule      AmcVisit[]
+  tickets       ServiceTicket[]
+
+  @@unique([companyId, code])
+  @@index([companyId, status])
+  @@index([projectId])
+  @@map("amc_contracts")
+}
+
+/**
+ * One planned visit of a contract; it becomes a ticket a few days before it falls due.
+ */
+model AmcVisit {
+  id         String         @id @default(uuid()) @db.Uuid
+  companyId  String         @map("company_id") @db.Uuid
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contractId String         @map("contract_id") @db.Uuid
+  contract   AmcContract    @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  typeKey    String         @map("type_key")
+  seq        Int // 1..n within its type
+  of         Int // n
+  dueDate    DateTime       @map("due_date") @db.Date
+  skipped    Boolean        @default(false) // fell due before the contract was added, or the contract ended
+  ticket     ServiceTicket?
+
+  @@index([companyId, dueDate])
+  @@index([contractId])
+  @@map("amc_visits")
+}
+
+enum TicketStatus {
+  OPEN // nobody on it yet
+  SCHEDULED // given to someone for a date
+  IN_PROGRESS
+  RESCHEDULE // the person on it asked for another date
+  CLOSED
+  CANCELLED
+}
+
+enum TicketPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+/**
+ * A service visit or a customer complaint at a site.
+ */
+model ServiceTicket {
+  id             String         @id @default(uuid()) @db.Uuid
+  companyId      String         @map("company_id") @db.Uuid
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code           String
+  projectId      String         @map("project_id") @db.Uuid
+  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contractId     String?        @map("contract_id") @db.Uuid
+  contract       AmcContract?   @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  visitId        String?        @unique @map("visit_id") @db.Uuid
+  visit          AmcVisit?      @relation(fields: [visitId], references: [id], onDelete: SetNull)
+  isComplaint    Boolean        @default(false) @map("is_complaint")
+  isRepeat       Boolean        @default(false) @map("is_repeat")
+  repeatOfId     String?        @map("repeat_of_id") @db.Uuid
+  typeKey        String         @map("type_key")
+  issueKey       String?        @map("issue_key")
+  priority       TicketPriority @default(MEDIUM)
+  source         String         @default("office") // office | call | amc
+  summary        String
+  details        String?
+  callerName     String?        @map("caller_name")
+  callerPhone    String?        @map("caller_phone")
+  files          String[]       @default([])
+  dueDate        DateTime?      @map("due_date") @db.Date
+  scheduledFor   DateTime?      @map("scheduled_for") @db.Date
+  status         TicketStatus   @default(OPEN)
+  assignedToId   String?        @map("assigned_to_id") @db.Uuid
+  assignedTo     User?          @relation("TicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdById    String?        @map("created_by_id") @db.Uuid
+  createdBy      User?          @relation("TicketRaiser", fields: [createdById], references: [id], onDelete: SetNull)
+  rescheduleNote String?        @map("reschedule_note")
+  resolution     String?
+  closeFiles     String[]       @default([]) @map("close_files")
+  closedAt       DateTime?      @map("closed_at")
+  closedById     String?        @map("closed_by_id") @db.Uuid
+  closedBy       User?          @relation("TicketCloser", fields: [closedById], references: [id], onDelete: SetNull)
+  cancelReason   String?        @map("cancel_reason")
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+  events         TicketEvent[]
+
+  @@unique([companyId, code])
+  @@index([companyId, status])
+  @@index([projectId])
+  @@index([assignedToId, status])
+  @@map("service_tickets")
+}
+
+model TicketEvent {
+  id        String        @id @default(uuid()) @db.Uuid
+  companyId String        @map("company_id") @db.Uuid
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  ticketId  String        @map("ticket_id") @db.Uuid
+  ticket    ServiceTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  userId    String?       @map("user_id") @db.Uuid
+  user      User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  text      String
+  isNote    Boolean       @default(false) @map("is_note") // typed by a person, not logged by the system
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  @@index([ticketId])
+  @@map("ticket_events")
 }

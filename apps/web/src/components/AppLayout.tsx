@@ -25,7 +25,7 @@ export const MODULE_ICONS: Record<string, typeof Home> = {
 
 /** Where each module opens. Modules not built yet use the placeholder page. */
 export const moduleHome = (key: string) =>
-  key === 'sales' ? '/sales' : key === 'hr' ? '/attendance' : key === 'operations' ? '/ops' : key === 'coordinator' ? '/ops/planner' : key === 'inventory' ? '/inv' : `/m/${key}`;
+  key === 'sales' ? '/sales' : key === 'hr' ? '/attendance' : key === 'operations' ? '/ops' : key === 'coordinator' ? '/ops/planner' : key === 'inventory' ? '/inv' : key === 'amc' ? '/amc/tickets' : `/m/${key}`;
 
 const groupCls = 'px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-slate-500';
 
@@ -120,12 +120,15 @@ export default function AppLayout() {
           // Planning needs Operations to plan in, and the right to give out steps.
           if (m.key === 'coordinator' && (!opsOn || !can('projects.manage'))) return null;
           if (m.key === 'inventory' && !can('inventory.view', 'po.create', 'po.approve', 'po.receive', 'dispatch.manage', 'items.manage', 'boq.manage')) return null;
+          // After-sales lists need amc.view; tickets can still be raised from a project's Service tab without it.
+          if (m.key === 'amc' && !can('amc.view', 'amc.manage')) return null;
           const home = m.key === 'operations' && !opsBoss ? '/ops/projects'
+            : m.key === 'amc' && !can('amc.view') ? '/amc/settings'
             : m.key === 'inventory' && !can('inventory.view') ? (can('po.create', 'po.approve', 'po.receive') ? '/inv/pos' : can('dispatch.manage') ? '/inv/dispatch' : '/inv/items')
             : moduleHome(m.key);
           return (
             <div key={m.key}>
-              <NavLink to={home} end={m.key !== 'sales' && m.key !== 'operations' && m.key !== 'inventory'} className={m.key === 'operations' ? () => navCls({ isActive: loc.pathname.startsWith('/ops') && !(coordOn && loc.pathname.startsWith('/ops/planner')) }) : navCls}><Icon className="size-4" /> {m.name}</NavLink>
+              <NavLink to={home} end={m.key !== 'sales' && m.key !== 'operations' && m.key !== 'inventory' && m.key !== 'amc'} className={m.key === 'operations' ? () => navCls({ isActive: loc.pathname.startsWith('/ops') && !(coordOn && loc.pathname.startsWith('/ops/planner')) }) : navCls}><Icon className="size-4" /> {m.name}</NavLink>
               {m.key === 'operations' && loc.pathname.startsWith('/ops') && (
                 <div className="mt-1 space-y-0.5">
                   {opsBoss && <NavLink to="/ops" end className={subCls}>Dashboard</NavLink>}
@@ -150,6 +153,15 @@ export default function AppLayout() {
                   {can('inventory.view') && <NavLink to="/inv/cost" className={subCls}>Project cost</NavLink>}
                   {can('inventory.view') && <NavLink to="/inv/reports" className={subCls}>Reports</NavLink>}
                   {can('inventory.settings') && <NavLink to="/inv/settings" className={subCls}>Inventory settings</NavLink>}
+                </div>
+              )}
+              {m.key === 'amc' && loc.pathname.startsWith('/amc') && (
+                <div className="mt-1 space-y-0.5">
+                  {can('amc.view') && <NavLink to="/amc/tickets" className={subCls}>Ticket centre</NavLink>}
+                  {can('amc.view') && <NavLink to="/amc/complaints" className={subCls}>Complaints centre</NavLink>}
+                  {can('amc.view') && <NavLink to="/amc/contracts" className={subCls}>AMC contracts</NavLink>}
+                  {can('amc.view') && <NavLink to="/amc/projects" className={subCls}>Completed projects</NavLink>}
+                  {can('amc.manage') && <NavLink to="/amc/settings" className={subCls}>AMC settings</NavLink>}
                 </div>
               )}
               {m.key === 'sales' && loc.pathname.startsWith('/sales') && (

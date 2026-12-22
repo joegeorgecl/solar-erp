@@ -179,7 +179,7 @@ export async function fileUrl(key: string): Promise<string> {
 }
 
 /** Order documents: PDFs go up as they are (4 MB at most), photos are shrunk first. */
-export async function uploadDocument(file: File, kind: 'closure' | 'project' | 'claim' | 'payment' = 'closure'): Promise<string> {
+export async function uploadDocument(file: File, kind: 'closure' | 'project' | 'claim' | 'payment' | 'ticket' = 'closure'): Promise<string> {
   let data: string;
   if (file.type === 'application/pdf') {
     if (file.size > 4 * 1024 * 1024) throw new Error('The PDF is too big (4 MB at most)');

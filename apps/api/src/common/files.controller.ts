@@ -13,7 +13,7 @@ const TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png',
 const MAX_BYTES = 4 * 1024 * 1024;
 
 class UploadDto {
-  @IsIn(['visit', 'closure', 'project', 'claim', 'payment']) kind: 'visit' | 'closure' | 'project' | 'claim' | 'payment';
+  @IsIn(['visit', 'closure', 'project', 'claim', 'payment', 'ticket']) kind: 'visit' | 'closure' | 'project' | 'claim' | 'payment' | 'ticket';
   /** data:image/jpeg;base64,... (the browser shrinks photos before sending); PDFs only for documents */
   @IsString() @MaxLength(6_000_000) data: string;
 }

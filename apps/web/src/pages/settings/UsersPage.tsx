@@ -169,8 +169,8 @@ export default function UsersPage() {
 function DeactivateModal({ user, users, onClose, onDone }: { user: User; users: User[]; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const { data: me } = useMe();
-  const ops = !!me?.modules?.includes('operations');
-  const work = useQuery({ queryKey: ['open-work', user.id], queryFn: () => get<{ steps: number; projects: number; issues: number; total: number }>(`/users/${user.id}/open-work`), enabled: ops });
+  const ops = !!me?.modules?.includes('operations') || !!me?.modules?.includes('amc');
+  const work = useQuery({ queryKey: ['open-work', user.id], queryFn: () => get<{ steps: number; projects: number; issues: number; tickets: number; total: number }>(`/users/${user.id}/open-work`), enabled: ops });
   const [to, setTo] = useState('');
   const has = (work.data?.total ?? 0) > 0;
   const go = useMutation({
@@ -186,6 +186,7 @@ function DeactivateModal({ user, users, onClose, onDone }: { user: User; users: 
     work.data.steps && `${work.data.steps} open step${work.data.steps > 1 ? 's' : ''}`,
     work.data.projects && `${work.data.projects} project${work.data.projects > 1 ? 's' : ''} they manage`,
     work.data.issues && `${work.data.issues} open issue${work.data.issues > 1 ? 's' : ''}`,
+    work.data.tickets && `${work.data.tickets} open service ticket${work.data.tickets > 1 ? 's' : ''}`,
   ].filter(Boolean) : [];
   return (
     <Modal open title={`Deactivate ${user.name}?`} onClose={onClose}
@@ -194,7 +195,7 @@ function DeactivateModal({ user, users, onClose, onDone }: { user: User; users: 
       {ops && work.isLoading && <Spinner />}
       {has && (
         <>
-          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{user.name} still has {parts.join(', ')} in running projects.</p>
+          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{user.name} still has {parts.join(', ')}.</p>
           <Field label="Who takes over?">
             <Select autoFocus value={to} onChange={(e) => setTo(e.target.value)}>
               <option value="">Choose…</option>
@@ -202,7 +203,7 @@ function DeactivateModal({ user, users, onClose, onDone }: { user: User; users: 
               <option value="_none">Nobody for now (leave unassigned)</option>
             </Select>
           </Field>
-          {to === '_none' && <p className="text-xs text-slate-500">The steps show as "not given to anyone" on each project and in the planner.</p>}
+          {to === '_none' && <p className="text-xs text-slate-500">The steps show as "not given to anyone" on each project and in the planner; service tickets go back to the queue.</p>}
         </>
       )}
       <ErrorText error={go.error} />
