@@ -55,6 +55,8 @@ import { CompletedProjectsPage, ContractDetailPage, ContractsPage } from './page
 import { AmcSettingsPage } from './pages/amc/AmcSettingsPage';
 import FieldTeamPage from './pages/field/FieldTeamPage';
 import AttendancePage from './pages/field/AttendancePage';
+import CorrectionsPage from './pages/hr/CorrectionsPage';
+import EmployeesPage from './pages/hr/EmployeesPage';
 import NotificationsPage from './pages/NotificationsPage';
 import MonitoringPage from './pages/sales/MonitoringPage';
 import LeaderboardPage from './pages/sales/LeaderboardPage';
@@ -150,7 +152,11 @@ createRoot(document.getElementById('root')!).render(
               <Route path="sales/leaderboard" element={<LeaderboardPage />} />
               <Route path="sales/targets" element={<TargetsPage />} />
               <Route path="sales/incentives" element={<IncentivesPage />} />
-              <Route path="attendance" element={<AttendancePage />} />
+              <Route path="attendance" element={<AttendancePage key="daily" tab="daily" />} />
+              <Route path="attendance/report" element={<AttendancePage key="report" tab="report" />} />
+              <Route path="attendance/settings" element={<AttendancePage key="settings" tab="settings" />} />
+              <Route path="attendance/corrections" element={<CorrectionsPage />} />
+              <Route path="hr/employees" element={<EmployeesPage />} />
               <Route path="settings" element={<SettingsLayout />}>
                 <Route index element={<Navigate to="profile" replace />} />
                 <Route path="profile" element={<ProfilePage />} />

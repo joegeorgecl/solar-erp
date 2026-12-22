@@ -90,6 +90,8 @@ export default function AppLayout() {
   const opsOn = !!me?.modules?.includes('operations');
   const coordOn = !!me?.modules?.includes('coordinator');
   const teamView = can('attendance.view_team', 'attendance.view_all');
+  const hrOn = !!me?.modules?.includes('hr');
+  const approver = can('attendance.approve');
   const nearlyFull = usage?.items.filter((i) => i.limit > 0 && i.used / i.limit >= 0.9) ?? [];
 
   const sidebar = (
@@ -106,11 +108,12 @@ export default function AppLayout() {
         <NavLink to="/" end className={navCls}><Home className="size-4" /> Home</NavLink>
         {fieldOn && <NavLink to="/my-day" className={navCls}><MapPinned className="size-4" /> My day</NavLink>}
         <NavLink to="/tasks" className={navCls}><CheckSquare className="size-4" /> My tasks</NavLink>
-        {fieldOn && teamView && (
+        {fieldOn && (teamView || (approver && !hrOn)) && (
           <>
             <div className={groupCls}>Field & people</div>
-            <NavLink to="/field/team" className={navCls}><MapIcon className="size-4" /> Field team</NavLink>
-            <NavLink to="/attendance" className={navCls}><ClipboardCheck className="size-4" /> Attendance</NavLink>
+            {teamView && <NavLink to="/field/team" className={navCls}><MapIcon className="size-4" /> Field team</NavLink>}
+            {/* With HR on, attendance lives under the HR module instead. */}
+            {!hrOn && <NavLink to={teamView ? '/attendance' : '/attendance/corrections'} className={navCls}><ClipboardCheck className="size-4" /> Attendance</NavLink>}
           </>
         )}
         <div className={groupCls}>Modules</div>
@@ -122,13 +125,15 @@ export default function AppLayout() {
           if (m.key === 'inventory' && !can('inventory.view', 'po.create', 'po.approve', 'po.receive', 'dispatch.manage', 'items.manage', 'boq.manage')) return null;
           // After-sales lists need amc.view; tickets can still be raised from a project's Service tab without it.
           if (m.key === 'amc' && !can('amc.view', 'amc.manage')) return null;
+          if (m.key === 'hr' && !can('attendance.view_team', 'attendance.view_all', 'attendance.approve', 'attendance.settings', 'employees.manage', 'users.view')) return null;
           const home = m.key === 'operations' && !opsBoss ? '/ops/projects'
             : m.key === 'amc' && !can('amc.view') ? '/amc/settings'
+            : m.key === 'hr' && !teamView ? (approver ? '/attendance/corrections' : can('employees.manage', 'users.view') ? '/hr/employees' : '/attendance/settings')
             : m.key === 'inventory' && !can('inventory.view') ? (can('po.create', 'po.approve', 'po.receive') ? '/inv/pos' : can('dispatch.manage') ? '/inv/dispatch' : '/inv/items')
             : moduleHome(m.key);
           return (
             <div key={m.key}>
-              <NavLink to={home} end={m.key !== 'sales' && m.key !== 'operations' && m.key !== 'inventory' && m.key !== 'amc'} className={m.key === 'operations' ? () => navCls({ isActive: loc.pathname.startsWith('/ops') && !(coordOn && loc.pathname.startsWith('/ops/planner')) }) : navCls}><Icon className="size-4" /> {m.name}</NavLink>
+              <NavLink to={home} end={m.key !== 'sales' && m.key !== 'operations' && m.key !== 'inventory' && m.key !== 'amc' && m.key !== 'hr'} className={m.key === 'operations' ? () => navCls({ isActive: loc.pathname.startsWith('/ops') && !(coordOn && loc.pathname.startsWith('/ops/planner')) }) : navCls}><Icon className="size-4" /> {m.name}</NavLink>
               {m.key === 'operations' && loc.pathname.startsWith('/ops') && (
                 <div className="mt-1 space-y-0.5">
                   {opsBoss && <NavLink to="/ops" end className={subCls}>Dashboard</NavLink>}
@@ -153,6 +158,15 @@ export default function AppLayout() {
                   {can('inventory.view') && <NavLink to="/inv/cost" className={subCls}>Project cost</NavLink>}
                   {can('inventory.view') && <NavLink to="/inv/reports" className={subCls}>Reports</NavLink>}
                   {can('inventory.settings') && <NavLink to="/inv/settings" className={subCls}>Inventory settings</NavLink>}
+                </div>
+              )}
+              {m.key === 'hr' && (loc.pathname.startsWith('/attendance') || loc.pathname.startsWith('/hr')) && (
+                <div className="mt-1 space-y-0.5">
+                  {teamView && <NavLink to="/attendance" end className={subCls}>Daily attendance</NavLink>}
+                  {teamView && <NavLink to="/attendance/report" className={subCls}>Attendance report</NavLink>}
+                  {approver && <NavLink to="/attendance/corrections" className={subCls}>Corrections</NavLink>}
+                  {can('employees.manage', 'users.view') && <NavLink to="/hr/employees" className={subCls}>Employees</NavLink>}
+                  <NavLink to="/attendance/settings" className={subCls}>HR settings</NavLink>
                 </div>
               )}
               {m.key === 'amc' && loc.pathname.startsWith('/amc') && (

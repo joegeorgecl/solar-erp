@@ -1,155 +1,376 @@
-// Attendance: the register (who came, when, how far they travelled) and its settings.
-import { useCallback, useMemo, useState } from 'react';
+// Attendance: the daily view, the pay-period report (with day by day) and the settings
+// (work locations, late mark, weekly offs, pay period, holidays).
+import { useCallback, useState } from 'react';
+import { Link, NavLink } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Circle, CircleMarker } from 'react-leaflet';
-import { Crosshair, Download, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crosshair, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { del, get, patch, post } from '../../lib/api';
 import { useCan } from '../../lib/auth';
 import { getPosition, type AttendanceDay, type WorkLocation } from '../../lib/field';
+import { addDaysKey, downloadCsv, todayKey } from '../../lib/ops';
+import { clock, dayText, hoursText, useCalendar, useDepartments, WEEKDAYS, type Person } from '../../lib/hr';
 import { MapEvents, MapView } from '../../components/Map';
 import { Badge, Button, Card, cx, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, Table, useToast } from '../../components/ui';
 
-interface Report {
-  from: string;
-  to: string;
-  users: { id: string; name: string; email: string; createdAt: string }[];
-  days: (AttendanceDay & { hours: number | null; odometerKm: number | null; location: { name: string } | null })[];
-  visits: Record<string, number>;
-}
+type Tab = 'daily' | 'report' | 'corrections' | 'settings';
 
-const key = (d: Date) => d.toLocaleDateString('en-CA');
-const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '—');
-const dayLabel = (k: string) => new Date(`${k}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-
-export default function AttendancePage() {
+export default function AttendancePage({ tab = 'daily', body }: { tab?: Tab; body?: React.ReactNode }) {
   const can = useCan();
-  const [tab, setTab] = useState<'register' | 'settings'>(can('attendance.view_team', 'attendance.view_all') ? 'register' : 'settings');
+  const team = can('attendance.view_team', 'attendance.view_all');
+  const shown: Tab = tab === 'corrections' || team ? tab : 'settings';
+  const tabCls = ({ isActive }: { isActive: boolean }) => cx('-mb-px border-b-2 px-4 py-2 text-sm font-medium', isActive ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800');
   return (
-    <div>
-      <PageHeader title="Attendance" subtitle="Day start and end with location, for office and field staff." />
+    <div className="mx-auto max-w-7xl">
+      <PageHeader title="Attendance" subtitle="Day start and end with location, holidays and weekly offs, and the pay-period report." />
       <div className="mb-5 flex gap-1 border-b border-slate-200">
-        {can('attendance.view_team', 'attendance.view_all') && <TabBtn on={tab === 'register'} onClick={() => setTab('register')}>Register</TabBtn>}
-        <TabBtn on={tab === 'settings'} onClick={() => setTab('settings')}>Work locations & rules</TabBtn>
+        {team && <NavLink to="/attendance" end className={tabCls}>Daily</NavLink>}
+        {team && <NavLink to="/attendance/report" className={tabCls}>Report</NavLink>}
+        {can('attendance.approve') && <NavLink to="/attendance/corrections" className={tabCls}>Corrections</NavLink>}
+        <NavLink to="/attendance/settings" className={tabCls}>Settings</NavLink>
       </div>
-      {tab === 'register' ? <Register /> : <Settings />}
+      {shown === 'corrections' ? body : shown === 'daily' ? <Daily /> : shown === 'report' ? <Report /> : <Settings />}
     </div>
   );
 }
 
-function TabBtn({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
-  return <button onClick={onClick} className={cx('-mb-px border-b-2 px-4 py-2 text-sm font-medium', on ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{children}</button>;
+// ── Daily ──
+
+type DailyStatus = 'PRESENT' | 'WORKING' | 'MISSED_OUT' | 'NOT_IN' | 'ABSENT' | 'HOLIDAY' | 'OFF';
+const DAILY: Record<DailyStatus, { label: string; color: 'green' | 'brand' | 'amber' | 'gray' | 'red' }> = {
+  PRESENT: { label: 'Present', color: 'green' },
+  WORKING: { label: 'Working', color: 'brand' },
+  MISSED_OUT: { label: 'Missed check-out', color: 'amber' },
+  NOT_IN: { label: 'Not in yet', color: 'gray' },
+  ABSENT: { label: 'Absent', color: 'red' },
+  HOLIDAY: { label: 'Holiday', color: 'gray' },
+  OFF: { label: 'Weekly off', color: 'gray' },
+};
+
+interface DailyRow {
+  user: Person; status: DailyStatus; late: boolean; inAt: string | null; outAt: string | null; minutes: number | null;
+  via: string | null; regularized: boolean; km: number | null; visits: number; note: string | null; pendingCorrections: number;
+}
+interface DailyData {
+  date: string; today: string; holiday: string | null; weeklyOff: boolean;
+  counts: { all: number; present: number; late: number; working: number; notIn: number }; rows: DailyRow[];
 }
 
-function Register() {
-  const now = new Date();
-  const [from, setFrom] = useState(key(new Date(now.getFullYear(), now.getMonth(), 1)));
-  const [to, setTo] = useState(key(now));
-  const [person, setPerson] = useState('');
+function Daily() {
+  const [date, setDate] = useState(todayKey());
+  const [filter, setFilter] = useState<'all' | 'present' | 'late' | 'working' | 'notIn'>('all');
+  const [dep, setDep] = useState('');
+  const deps = useDepartments();
   const q = useQuery({
-    queryKey: ['attendance-report', from, to, person],
-    queryFn: () => get<Report>(`/attendance/report?from=${from}&to=${to}${person ? `&userId=${person}` : ''}`),
-    enabled: !!from && !!to && from <= to,
+    queryKey: ['attendance-daily', date, dep],
+    queryFn: () => get<DailyData>(`/attendance/daily?date=${date}${dep ? `&departmentId=${dep}` : ''}`),
+    refetchInterval: date === todayKey() ? 60_000 : false,
   });
-
-  // Absent = working days (Mon–Sat) with no start, from the day the person joined up to yesterday.
-  // Today isn't counted until it's over.
-  const absent = (joined: string, present: string[]) => {
-    const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
-    const end = [to, key(yesterday)].sort()[0];
-    const start = [from, key(new Date(joined))].sort()[1];
-    let n = 0;
-    for (let d = new Date(`${start}T00:00:00`); key(d) <= end; d.setDate(d.getDate() + 1)) if (d.getDay() !== 0 && !present.includes(key(d))) n++;
-    return n;
-  };
-
-  const summary = useMemo(() => {
-    if (!q.data) return [];
-    return q.data.users.map((u) => {
-      const days = q.data.days.filter((d) => d.userId === u.id);
-      const hours = days.map((d) => d.hours).filter((h): h is number => h != null);
-      return {
-        u,
-        present: days.length,
-        absent: absent(u.createdAt, days.map((d) => d.date)),
-        late: days.filter((d) => d.late).length,
-        avgHours: hours.length ? Math.round((hours.reduce((a, b) => a + b, 0) / hours.length) * 10) / 10 : null,
-        odoKm: days.reduce((a, d) => a + (d.odometerKm ?? 0), 0),
-        gpsKm: Math.round(days.reduce((a, d) => a + (d.routeKm ?? 0), 0) * 10) / 10,
-        visits: q.data.visits[u.id] ?? 0,
-      };
-    });
-  }, [q.data]);
-
-  function exportCsv() {
-    if (!q.data) return;
-    const name = (id: string) => q.data!.users.find((u) => u.id === id)?.name ?? '';
-    const rows = [['Date', 'Name', 'Email', 'In', 'Out', 'Hours', 'Started at', 'Late', 'Odometer start', 'Odometer end', 'Odometer km', 'GPS km']];
-    for (const d of q.data.days) {
-      const u = q.data.users.find((x) => x.id === d.userId);
-      rows.push([d.date, name(d.userId), u?.email ?? '', time(d.inAt), time(d.outAt), d.hours?.toString() ?? '', d.location?.name ?? 'Field', d.late ? 'Yes' : '', d.startOdometer?.toString() ?? '', d.endOdometer?.toString() ?? '', d.odometerKm?.toString() ?? '', d.routeKm?.toString() ?? '']);
-    }
-    const csv = rows.map((r) => r.map((c) => (/[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(',')).join('\r\n');
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
-    a.download = `attendance-${from}-to-${to}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
-
+  const d = q.data;
+  const rows = (d?.rows ?? []).filter((r) =>
+    filter === 'all' ? true : filter === 'present' ? ['PRESENT', 'WORKING', 'MISSED_OUT'].includes(r.status)
+      : filter === 'late' ? r.late : filter === 'working' ? r.status === 'WORKING' : ['NOT_IN', 'ABSENT'].includes(r.status));
+  const chips: [typeof filter, string, number | undefined][] = [
+    ['all', 'All', d?.counts.all], ['present', 'Present', d?.counts.present], ['late', 'Late', d?.counts.late],
+    ['working', 'Working', d?.counts.working], ['notIn', date === todayKey() ? 'Not checked in' : 'Absent', d?.counts.notIn],
+  ];
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="w-44"><Field label="From"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field></div>
-        <div className="w-44"><Field label="To"><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></Field></div>
-        <div className="w-52">
-          <Field label="Person">
-            <Select value={person} onChange={(e) => setPerson(e.target.value)}>
-              <option value="">Everyone</option>
-              {(q.data?.users ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-            </Select>
-          </Field>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" title="Day before" onClick={() => setDate(addDaysKey(date, -1))}><ChevronLeft className="size-4" /></Button>
+          <Input type="date" className="w-40" value={date} max={todayKey()} onChange={(e) => e.target.value && setDate(e.target.value)} />
+          <Button variant="ghost" title="Next day" disabled={date >= todayKey()} onClick={() => setDate(addDaysKey(date, 1))}><ChevronRight className="size-4" /></Button>
         </div>
-        <Button variant="secondary" className="ml-auto" disabled={!q.data?.days.length} onClick={exportCsv}><Download className="size-4" /> Export for Excel</Button>
+        <span className="text-sm text-slate-500">{dayText(date, true)}{date === todayKey() && ' · today, refreshes every minute'}</span>
+        {deps.on && !!deps.list.length && (
+          <div className="ml-auto w-48"><Select value={dep} onChange={(e) => setDep(e.target.value)}>
+            <option value="">All departments</option>
+            {deps.list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            <option value="none">No department</option>
+          </Select></div>
+        )}
+      </div>
+      {d && (d.holiday || d.weeklyOff) && (
+        <p className="rounded-lg bg-slate-100 px-4 py-2 text-sm text-slate-700">{d.holiday ? `Holiday: ${d.holiday}` : 'Weekly off'}. Nobody is expected at work; anyone who worked is counted as working on an off day.</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {chips.map(([k, label, n]) => (
+          <button key={k} onClick={() => setFilter(k)} className={cx('rounded-full border px-3 py-1 text-sm', filter === k ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>
+            {label} <span className="ml-1 tabular-nums text-slate-500">{n ?? '…'}</span>
+          </button>
+        ))}
       </div>
       <ErrorText error={q.error} />
-      {q.isLoading ? <Spinner /> : q.data && (
+      {q.isLoading ? <Spinner /> : (
+        <Table head={['Employee', 'Role', ...(deps.on && deps.list.length ? ['Department'] : []), 'Status', 'In', 'Out', 'Hours', 'Started at', 'Visits', 'Km', 'Notes']} empty={!rows.length}>
+          {rows.map((r) => (
+            <tr key={r.user.id}>
+              <td className="whitespace-nowrap px-4 py-2.5"><div className="font-medium">{r.user.name}</div>{r.user.code && <div className="text-xs text-slate-500">{r.user.code}</div>}</td>
+              <td className="px-4 py-2.5 text-slate-600">{r.user.role || '—'}</td>
+              {deps.on && !!deps.list.length && <td className="px-4 py-2.5 text-slate-600">{r.user.department?.name ?? '—'}</td>}
+              <td className="whitespace-nowrap px-4 py-2.5">
+                <Badge color={DAILY[r.status].color}>{DAILY[r.status].label}</Badge> {r.late && <Badge color="amber">Late</Badge>} {r.regularized && <Badge color="gray">Regularised</Badge>}
+              </td>
+              <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{clock(r.inAt)}</td>
+              <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{clock(r.outAt)}</td>
+              <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{hoursText(r.minutes)}</td>
+              <td className="px-4 py-2.5 text-slate-600">{r.via ?? '—'}</td>
+              <td className="px-4 py-2.5 tabular-nums">{r.visits || '—'}</td>
+              <td className="px-4 py-2.5 tabular-nums">{r.km ?? '—'}</td>
+              <td className="px-4 py-2.5 text-xs text-slate-500">
+                {r.note}
+                {r.pendingCorrections > 0 && <Link to="/attendance/corrections" className="ml-1 text-amber-700 hover:underline">Correction waiting</Link>}
+              </td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </div>
+  );
+}
+
+// ── Report ──
+
+interface PeriodRow {
+  user: Person; workingDays: number; attended: number; late: number; absent: number; missedOut: number; regularized: number;
+  holidays: number; weeklyOffs: number; workedOff: number; minutes: number; visits: number; km: number; pendingCorrections: number;
+}
+interface PeriodData { from: string; to: string; today: string; isPayPeriod: boolean; offset: number; rows: PeriodRow[] }
+
+interface DayReport {
+  from: string; to: string;
+  users: { id: string; name: string; email: string }[];
+  days: (AttendanceDay & { hours: number | null; odometerKm: number | null; location: { name: string } | null; regularized: boolean; fieldDuty: boolean; inLat: number | null })[];
+}
+
+const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : '—');
+
+function Report() {
+  const [offset, setOffset] = useState(0);
+  const [custom, setCustom] = useState<{ from: string; to: string } | null>(null);
+  const [dep, setDep] = useState('');
+  const [person, setPerson] = useState('');
+  const deps = useDepartments();
+  const qs = custom ? `from=${custom.from}&to=${custom.to}` : `offset=${offset}`;
+  const q = useQuery({
+    queryKey: ['attendance-period', qs, dep],
+    queryFn: () => get<PeriodData>(`/attendance/period?${qs}${dep ? `&departmentId=${dep}` : ''}`),
+    enabled: !custom || (!!custom.from && !!custom.to && custom.from <= custom.to),
+  });
+  const d = q.data;
+  const days = useQuery({
+    queryKey: ['attendance-report', d?.from, d?.to, person],
+    queryFn: () => get<DayReport>(`/attendance/report?from=${d!.from}&to=${d!.to}${person ? `&userId=${person}` : ''}`),
+    enabled: !!d && !!person,
+  });
+
+  const exportCsv = () => d && downloadCsv(`attendance-${d.from}-to-${d.to}.csv`,
+    ['Employee', 'Code', 'Role', 'Department', 'Working days', 'Attended', 'Late', 'Absent', 'Missed check-out', 'Regularised', 'Holidays', 'Weekly offs', 'Worked on holiday/off', 'Hours', 'Visits', 'Km', 'Pending corrections'],
+    d.rows.map((r) => [r.user.name, r.user.code, r.user.role, r.user.department?.name, r.workingDays, r.attended, r.late, r.absent, r.missedOut, r.regularized, r.holidays, r.weeklyOffs, r.workedOff, Math.round(r.minutes / 6) / 10, r.visits, r.km, r.pendingCorrections]));
+
+  async function exportDays() {
+    if (!d) return;
+    const all = await get<DayReport>(`/attendance/report?from=${d.from}&to=${d.to}`);
+    const name = (id: string) => all.users.find((u) => u.id === id);
+    downloadCsv(`attendance-days-${d.from}-to-${d.to}.csv`,
+      ['Date', 'Name', 'Email', 'In', 'Out', 'Hours', 'Started at', 'Late', 'Regularised', 'Odometer start', 'Odometer end', 'Odometer km', 'GPS km'],
+      all.days.map((x) => [x.date, name(x.userId)?.name, name(x.userId)?.email, time(x.inAt), time(x.outAt), x.hours, x.fieldDuty ? 'Field duty' : x.location?.name ?? 'Field', x.late ? 'Yes' : '', x.regularized ? 'Yes' : '', x.startOdometer, x.endOdometer, x.odometerKm, x.routeKm]));
+  }
+
+  const n = (v: number, warn = false) => <span className={cx('tabular-nums', !v ? 'text-slate-400' : warn && 'font-medium text-red-600')}>{v || '—'}</span>;
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end gap-3">
+        {!custom ? (
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" title="Previous period" onClick={() => setOffset(offset - 1)}><ChevronLeft className="size-4" /></Button>
+            <div className="min-w-52 text-center">
+              <div className="font-medium">{d ? `${dayText(d.from)} – ${dayText(d.to, true)}` : '…'}</div>
+              <div className="text-xs text-slate-500">{offset === 0 ? 'Current pay period' : 'Pay period'}</div>
+            </div>
+            <Button variant="ghost" title="Next period" disabled={offset >= 0} onClick={() => setOffset(offset + 1)}><ChevronRight className="size-4" /></Button>
+          </div>
+        ) : (
+          <>
+            <div className="w-40"><Field label="From"><Input type="date" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} /></Field></div>
+            <div className="w-40"><Field label="To"><Input type="date" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} /></Field></div>
+          </>
+        )}
+        <Button variant="ghost" onClick={() => setCustom(custom ? null : { from: d?.from ?? todayKey(), to: d?.to ?? todayKey() })}>{custom ? 'Back to pay periods' : 'Pick dates'}</Button>
+        {deps.on && !!deps.list.length && (
+          <div className="w-48"><Select value={dep} onChange={(e) => setDep(e.target.value)}>
+            <option value="">All departments</option>
+            {deps.list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            <option value="none">No department</option>
+          </Select></div>
+        )}
+        <div className="ml-auto flex gap-2">
+          <Button variant="secondary" disabled={!d?.rows.length} onClick={exportCsv}><Download className="size-4" /> Summary</Button>
+          <Button variant="secondary" disabled={!d?.rows.length} onClick={exportDays}><Download className="size-4" /> Day by day</Button>
+        </div>
+      </div>
+      <ErrorText error={q.error} />
+      {q.isLoading ? <Spinner /> : d && (
         <>
-          <Table head={['Person', 'Present', 'Absent', 'Late', 'Avg hours', 'Odometer km', 'GPS km', 'Visits done']} empty={!summary.length}>
-            {summary.map((s) => (
-              <tr key={s.u.id}>
-                <td className="px-4 py-3 font-medium">{s.u.name}</td>
-                <td className="px-4 py-3 tabular-nums">{s.present}</td>
-                <td className="px-4 py-3 tabular-nums">{s.absent || '—'}</td>
-                <td className="px-4 py-3 tabular-nums">{s.late || '—'}</td>
-                <td className="px-4 py-3 tabular-nums">{s.avgHours ?? '—'}</td>
-                <td className="px-4 py-3 tabular-nums">{s.odoKm || '—'}</td>
-                <td className="px-4 py-3 tabular-nums">{s.gpsKm || '—'}</td>
-                <td className="px-4 py-3 tabular-nums">{s.visits || '—'}</td>
+          <Table head={['Employee', ...(deps.on && deps.list.length ? ['Department'] : []), 'Work days', 'Present', 'Late', 'Absent', 'No check-out', 'Fixed', 'Holidays', 'Offs', 'Worked off day', 'Hours', 'Visits', 'Km', 'Waiting fixes']} empty={!d.rows.length}>
+            {d.rows.map((r) => (
+              <tr key={r.user.id} className={cx('cursor-pointer hover:bg-slate-50', person === r.user.id && 'bg-brand-50/60')} onClick={() => setPerson(person === r.user.id ? '' : r.user.id)}>
+                <td className="whitespace-nowrap px-4 py-2.5"><div className="font-medium">{r.user.name}</div><div className="text-xs text-slate-500">{[r.user.code, r.user.role].filter(Boolean).join(' · ')}</div></td>
+                {deps.on && !!deps.list.length && <td className="px-4 py-2.5 text-slate-600">{r.user.department?.name ?? '—'}</td>}
+                <td className="px-4 py-2.5">{n(r.workingDays)}</td>
+                <td className="px-4 py-2.5">{n(r.attended)}</td>
+                <td className="px-4 py-2.5">{n(r.late)}</td>
+                <td className="px-4 py-2.5">{n(r.absent, true)}</td>
+                <td className="px-4 py-2.5">{n(r.missedOut)}</td>
+                <td className="px-4 py-2.5">{n(r.regularized)}</td>
+                <td className="px-4 py-2.5">{n(r.holidays)}</td>
+                <td className="px-4 py-2.5">{n(r.weeklyOffs)}</td>
+                <td className="px-4 py-2.5">{n(r.workedOff)}</td>
+                <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{r.minutes ? hoursText(r.minutes) : '—'}</td>
+                <td className="px-4 py-2.5">{n(r.visits)}</td>
+                <td className="px-4 py-2.5">{n(r.km)}</td>
+                <td className="px-4 py-2.5">{r.pendingCorrections ? <Link to="/attendance/corrections" onClick={(e) => e.stopPropagation()} className="font-medium text-amber-700 hover:underline">{r.pendingCorrections}</Link> : n(0)}</td>
               </tr>
             ))}
           </Table>
-          <p className="-mt-4 text-xs text-slate-500">Absent counts Monday to Saturday, from when the person was added, up to yesterday. Holidays and leave come with the HR module.</p>
+          <p className="-mt-3 text-xs text-slate-500">
+            Days are counted from each person's joining date (or the day they were added) up to today. Today is not an absence until it is over.
+            "Fixed" days were set by an approved correction. Holidays and weekly offs are set under Settings. Click a person to see their days.
+          </p>
 
-          <div>
-            <h2 className="mb-3 font-semibold">Day by day</h2>
-            <Table head={['Date', 'Person', 'In', 'Out', 'Hours', 'Started at', 'Odometer', 'GPS km']} empty={!q.data.days.length}>
-              {[...q.data.days].reverse().map((d) => (
-                <tr key={d.id}>
-                  <td className="whitespace-nowrap px-4 py-2.5">{dayLabel(d.date)}</td>
-                  <td className="px-4 py-2.5">{q.data!.users.find((u) => u.id === d.userId)?.name}</td>
-                  <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{time(d.inAt)} {d.late && <Badge color="amber">Late</Badge>}</td>
-                  <td className="px-4 py-2.5 tabular-nums">{d.outAt ? time(d.outAt) : <span className="text-slate-400">not ended</span>}</td>
-                  <td className="px-4 py-2.5 tabular-nums">{d.hours ?? '—'}</td>
-                  <td className="px-4 py-2.5">{d.location?.name ?? <span className="text-slate-600">Field{d.inDistance != null && ` (${d.inDistance >= 1000 ? `${(d.inDistance / 1000).toFixed(1)} km` : `${d.inDistance} m`} from office)`}</span>}</td>
-                  <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{d.startOdometer != null ? `${d.startOdometer} → ${d.endOdometer ?? '…'}${d.odometerKm != null ? ` (${d.odometerKm} km)` : ''}` : '—'}</td>
-                  <td className="px-4 py-2.5 tabular-nums">{d.routeKm ?? '—'}</td>
-                </tr>
-              ))}
-            </Table>
-          </div>
+          {person && (
+            <div>
+              <h2 className="mb-3 font-semibold">{d.rows.find((r) => r.user.id === person)?.user.name}: day by day</h2>
+              {days.isLoading ? <Spinner /> : (
+                <Table head={['Date', 'In', 'Out', 'Hours', 'Started at', 'Odometer', 'GPS km']} empty={!days.data?.days.length}>
+                  {[...(days.data?.days ?? [])].reverse().map((x) => (
+                    <tr key={x.id}>
+                      <td className="whitespace-nowrap px-4 py-2.5">{dayText(x.date)}</td>
+                      <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{time(x.inAt)} {x.late && <Badge color="amber">Late</Badge>} {x.regularized && <Badge color="gray">Regularised</Badge>}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{x.outAt ? time(x.outAt) : <span className="text-amber-700">{x.date < d.today ? 'missed check-out' : 'not ended'}</span>}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{x.hours ?? '—'}</td>
+                      <td className="px-4 py-2.5">{x.fieldDuty ? 'Field duty' : x.location?.name ?? <span className="text-slate-600">{x.inLat == null ? '—' : <>Field{x.inDistance != null && ` (${x.inDistance >= 1000 ? `${(x.inDistance / 1000).toFixed(1)} km` : `${x.inDistance} m`} from office)`}</>}</span>}</td>
+                      <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{x.startOdometer != null ? `${x.startOdometer} → ${x.endOdometer ?? '…'}${x.odometerKm != null ? ` (${x.odometerKm} km)` : ''}` : '—'}</td>
+                      <td className="px-4 py-2.5 tabular-nums">{x.routeKm ?? '—'}</td>
+                    </tr>
+                  ))}
+                </Table>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>
+  );
+}
+
+// ── Settings: weekly offs, pay period, holidays ──
+
+function WorkWeek() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const cal = useCalendar();
+  const [offs, setOffs] = useState<number[] | null>(null);
+  const [start, setStart] = useState<number | null>(null);
+  const save = useMutation({
+    mutationFn: () => patch('/attendance/calendar', { ...(offs && { weeklyOffs: offs }), ...(start && { payPeriodStart: start }) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['attendance-calendar'] }); qc.invalidateQueries({ queryKey: ['attendance-period'] }); setOffs(null); setStart(null); toast('ok', 'Saved'); },
+  });
+  if (!cal.data) return <Spinner />;
+  const edit = cal.data.can.edit;
+  const shownOffs = offs ?? cal.data.weeklyOffs;
+  const shownStart = start ?? cal.data.payPeriodStart;
+  const ord = (n: number) => n + (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
+  return (
+    <Card className="grid gap-6 p-5 md:grid-cols-2">
+      <div>
+        <h2 className="font-semibold">Weekly offs</h2>
+        <p className="mb-3 text-sm text-slate-500">Days nobody is expected to work. A day off is never an absence.</p>
+        <div className="flex flex-wrap gap-2">
+          {WEEKDAYS.map((w, i) => (
+            <label key={w} className={cx('flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm', shownOffs.includes(i) ? 'border-brand-300 bg-brand-50' : 'border-slate-200')}>
+              <input type="checkbox" disabled={!edit} checked={shownOffs.includes(i)}
+                onChange={(e) => setOffs(e.target.checked ? [...shownOffs, i] : shownOffs.filter((x) => x !== i))} />
+              {w}
+            </label>
+          ))}
+        </div>
+        {shownOffs.length === 7 && <p className="mt-2 text-sm text-red-600">Leave at least one working day.</p>}
+      </div>
+      <div>
+        <h2 className="font-semibold">Pay period</h2>
+        <p className="mb-3 text-sm text-slate-500">
+          The day of the month a pay period starts; it ends the day before that in the next month. The 1st means calendar months.
+          Current period: {dayText(cal.data.currentPeriod.from)} – {dayText(cal.data.currentPeriod.to, true)}.
+        </p>
+        <div className="w-48"><Select disabled={!edit} value={shownStart} onChange={(e) => setStart(Number(e.target.value))}>
+          {Array.from({ length: 28 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>Starts on the {ord(n)}</option>)}
+        </Select></div>
+      </div>
+      {edit && (
+        <div className="md:col-span-2">
+          <Button disabled={(offs === null && start === null) || shownOffs.length === 7} loading={save.isPending} onClick={() => save.mutate()}>Save</Button>
+          <ErrorText error={save.error} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Holidays() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [year, setYear] = useState(new Date().getFullYear());
+  const cal = useCalendar(year);
+  const [editing, setEditing] = useState<{ id?: string; name: string; date: string } | null>(null);
+  const done = (msg: string) => { qc.invalidateQueries({ queryKey: ['attendance-calendar'] }); qc.invalidateQueries({ queryKey: ['attendance-period'] }); qc.invalidateQueries({ queryKey: ['attendance-daily'] }); toast('ok', msg); };
+  const save = useMutation({
+    mutationFn: (h: { id?: string; name: string; date: string }) => (h.id ? patch(`/attendance/holidays/${h.id}`, { name: h.name, date: h.date }) : post('/attendance/holidays', { name: h.name, date: h.date })),
+    onSuccess: () => { setEditing(null); done('Holiday saved'); },
+  });
+  const remove = useMutation({ mutationFn: (id: string) => del(`/attendance/holidays/${id}`), onSuccess: () => done('Holiday removed') });
+  const edit = cal.data?.can.edit;
+  return (
+    <Card className="p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-semibold">Holidays</h2>
+          <p className="text-sm text-slate-500">A holiday applies to everyone and is never counted as an absence.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" onClick={() => setYear(year - 1)}><ChevronLeft className="size-4" /></Button>
+          <span className="w-12 text-center font-medium tabular-nums">{year}</span>
+          <Button variant="ghost" onClick={() => setYear(year + 1)}><ChevronRight className="size-4" /></Button>
+          {edit && <Button onClick={() => { save.reset(); setEditing({ name: '', date: `${year}-` + (year === new Date().getFullYear() ? todayKey().slice(5) : '01-01') }); }}><Plus className="size-4" /> Add holiday</Button>}
+        </div>
+      </div>
+      {!cal.data ? <Spinner /> : !cal.data.holidays.length ? <p className="py-4 text-sm text-slate-500">No holidays in {year}.</p> : (
+        <ul className="divide-y divide-slate-100">
+          {cal.data.holidays.map((h) => (
+            <li key={h.id} className="flex items-center gap-3 py-2.5">
+              <span className="w-36 text-sm tabular-nums text-slate-600">{dayText(h.date, true)}</span>
+              <span className="flex-1 font-medium">{h.name}</span>
+              {h.date < todayKey() && <Badge>Past</Badge>}
+              {edit && <>
+                <Button variant="ghost" title="Edit" onClick={() => { save.reset(); setEditing(h); }}><Pencil className="size-4" /></Button>
+                <Button variant="ghost" title="Remove" onClick={() => confirm(`Remove ${h.name}?`) && remove.mutate(h.id)}><Trash2 className="size-4" /></Button>
+              </>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Modal open={!!editing} title={editing?.id ? 'Edit holiday' : 'Add holiday'} onClose={() => setEditing(null)}
+        footer={<><Button variant="secondary" onClick={() => setEditing(null)}>Cancel</Button><Button loading={save.isPending} disabled={!editing?.name.trim() || !editing?.date} onClick={() => editing && save.mutate(editing)}>Save</Button></>}>
+        {editing && (
+          <div className="space-y-4">
+            <Field label="Date"><Input type="date" value={editing.date} onChange={(e) => setEditing({ ...editing, date: e.target.value })} /></Field>
+            <Field label="Name"><Input autoFocus placeholder="e.g. Onam" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></Field>
+            <ErrorText error={save.error} />
+          </div>
+        )}
+      </Modal>
+    </Card>
   );
 }
 
@@ -215,6 +436,9 @@ function Settings() {
         </div>
         <ErrorText error={saveLate.error} />
       </Card>
+
+      <WorkWeek />
+      <Holidays />
 
       <p className="text-sm text-slate-500">Who counts as field staff is set per role (permission “Start the day away from a work location”), under Settings → Roles.</p>
 

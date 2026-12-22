@@ -56,7 +56,8 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'attendance.anywhere', label: 'Start the day away from a work location (field staff)', group: 'Attendance' },
   { key: 'attendance.view_team', label: "See team's attendance and live location", group: 'Attendance' },
   { key: 'attendance.view_all', label: "See everyone's attendance and live location", group: 'Attendance' },
-  { key: 'attendance.settings', label: 'Manage work locations and attendance rules', group: 'Attendance' },
+  { key: 'attendance.settings', label: 'Manage work locations, holidays, weekly offs, pay period and attendance rules', group: 'Attendance' },
+  { key: 'attendance.approve', label: 'Approve attendance corrections of the people whose attendance you see', group: 'Attendance' },
   { key: 'tasks.assign', label: 'Give tasks to other people', group: 'Organisation' },
 
   // Operations (Phase 6). Anyone can work the project steps given to them and claim their own expenses.
@@ -86,13 +87,16 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'amc.manage', label: 'Add, renew and cancel AMCs; manage packages, ticket types and service rules', group: 'AMC & service', module: 'amc' },
   { key: 'tickets.raise', label: 'Raise service tickets and log complaints', group: 'AMC & service', module: 'amc' },
   { key: 'tickets.assign', label: 'Assign, reschedule, cancel and reopen tickets', group: 'AMC & service', module: 'amc' },
+
+  // HR (Phase 9). Attendance itself is in the Attendance group above and comes with Sales or HR.
+  { key: 'employees.manage', label: 'Edit employee codes, departments, reporting managers and joining dates', group: 'HR', module: 'hr' },
 ];
 
 export const ALL_PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
 
 /** Operations roles; also added to existing companies by the Phase 6 migration (keep the two in step). */
 export const OPS_ROLES: { name: string; description: string; permissions: string[] }[] = [
-  { name: 'Project Manager', description: 'Runs projects from order to completion', permissions: ['users.view', 'projects.view_all', 'projects.manage', 'ops.reports', 'payments.log', 'claims.approve', 'claims.raise_for_others', 'tasks.assign', 'attendance.view_team', 'attendance.anywhere', 'inventory.view', 'boq.manage', 'amc.view', 'tickets.raise'] },
+  { name: 'Project Manager', description: 'Runs projects from order to completion', permissions: ['users.view', 'projects.view_all', 'projects.manage', 'ops.reports', 'payments.log', 'claims.approve', 'claims.raise_for_others', 'tasks.assign', 'attendance.view_team', 'attendance.approve', 'attendance.anywhere', 'inventory.view', 'boq.manage', 'amc.view', 'tickets.raise'] },
   { name: 'Technician', description: 'Does the site work given to them', permissions: ['attendance.anywhere'] },
   { name: 'Accounts', description: 'Confirms payments and pays claims', permissions: ['projects.view_all', 'payments.log', 'payments.confirm', 'claims.pay', 'ops.reports'] },
 ];
@@ -105,8 +109,13 @@ export const INVENTORY_ROLES: { name: string; description: string; permissions: 
 
 /** AMC & service roles; also added by the Phase 8 migration (keep the two in step). */
 export const SERVICE_ROLES: { name: string; description: string; permissions: string[] }[] = [
-  { name: 'Service Manager', description: 'Runs AMCs, service visits and complaints', permissions: ['users.view', 'amc.view', 'amc.manage', 'tickets.raise', 'tickets.assign', 'attendance.view_team', 'attendance.anywhere'] },
+  { name: 'Service Manager', description: 'Runs AMCs, service visits and complaints', permissions: ['users.view', 'amc.view', 'amc.manage', 'tickets.raise', 'tickets.assign', 'attendance.view_team', 'attendance.approve', 'attendance.anywhere'] },
   { name: 'Service Desk', description: 'Takes customer calls and logs complaints', permissions: ['amc.view', 'tickets.raise'] },
+];
+
+/** HR roles; also added by the Phase 9 migration (keep the two in step). */
+export const HR_ROLES: { name: string; description: string; permissions: string[] }[] = [
+  { name: 'HR Manager', description: 'Keeps employee records, attendance rules and corrections', permissions: ['users.view', 'employees.manage', 'attendance.view_all', 'attendance.approve', 'attendance.settings'] },
 ];
 
 // Roles every new company starts with. Admin is a system role and always has every permission.
@@ -115,7 +124,7 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   {
     name: 'Manager',
     description: 'Sees the whole team and assigns work',
-    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve', 'orders.approve', 'targets.manage', 'visits.manage', 'attendance.view_team', 'attendance.anywhere'],
+    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve', 'orders.approve', 'targets.manage', 'visits.manage', 'attendance.view_team', 'attendance.approve', 'attendance.anywhere'],
     maxDiscount: 10,
   },
   { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit', 'quotes.create', 'attendance.anywhere'], maxDiscount: 5 },
@@ -123,4 +132,5 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   ...OPS_ROLES,
   ...INVENTORY_ROLES,
   ...SERVICE_ROLES,
+  ...HR_ROLES,
 ];

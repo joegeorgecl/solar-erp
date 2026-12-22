@@ -86,10 +86,11 @@ non-solar company can use the same flow with its own steps.
 | Page | What it is for | Status |
 |---|---|---|
 | Field team | Live map + list of **all** field staff, routes, region filter, CSV | 🔶 move out of Sales |
-| Attendance | Daily view, register, export | ✅ |
-| Corrections | Staff ask to fix a missed check-in; manager approves | ⬜ |
+| Attendance | Daily view, register, export | ✅ (daily view by status, pay-period report, day by day) |
+| Corrections | Staff ask to fix a missed check-in; manager approves | ✅ (missed day, field duty, missed check-out, wrong times; asked from My day) |
 | *Settings:* work locations, late mark | | ✅ |
-| *Settings:* route tracking (who is tracked), holidays, weekly offs, pay period, attendance policies | | ⬜ |
+| *Settings:* holidays, weekly offs, pay period | | ✅ |
+| *Settings:* route tracking (who is tracked), attendance policies (hours per group, photo at check-in, auto-close) | | ⬜ later |
 
 ### Operations (projects)
 | Page | What it is for | Status |
@@ -134,8 +135,8 @@ non-solar company can use the same flow with its own steps.
 ### HR
 | Page | What it is for | Status |
 |---|---|---|
-| Employees & departments | Code, department, manager, joining date | ⬜ (users exist) |
-| Attendance, corrections | Shared with "Field & people" | ✅ / ⬜ |
+| Employees & departments | Code, department, manager, joining date | ✅ |
+| Attendance, corrections | Shared with "Field & people" (shown under HR when the plan has it) | ✅ |
 
 ### WhatsApp & integrations
 | Page | What it is for | Status |
@@ -156,5 +157,5 @@ non-solar company can use the same flow with its own steps.
 | 6 | Workflow templates, projects with two tracks, planner, customer payments, payouts & claims, ops KPI and reports, technician jobs in My day | ✅ done |
 | 7 | Items, warehouses, ledger, BOQ, demand planning, POs, vendors, dispatch & delivery, stock away, project cost | ✅ done |
 | 8 | AMC contracts, tickets, complaints, AMC settings (packages, ticket types, issue categories, rules) | ✅ done (AMC visit forms left for later) |
-| 9 | Employees, corrections, holidays, weekly offs, pay period | HR |
+| 9 | Employees, departments, corrections, holidays, weekly offs, pay period, daily view, pay-period report | ✅ done (attendance policies and route-tracking settings left for later) |
 | 10 | WhatsApp inbox and automations, Meta lead ads, accounting | Integrations |

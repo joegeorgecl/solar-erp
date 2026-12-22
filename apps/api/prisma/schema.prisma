@@ -63,6 +63,8 @@ model Company {
   poApprovalAbove     Decimal?      @default(50000) @map("po_approval_above") @db.Decimal(14, 2) // POs with a total above this need approval; null = never
   repeatComplaintDays Int           @default(30) @map("repeat_complaint_days") // a complaint within this many days of the site's last one is a repeat
   visitLeadDays       Int           @default(7) @map("visit_lead_days") // AMC visit tickets are raised this many days before they fall due
+  weeklyOffs          Int[]         @default([0]) @map("weekly_offs") // days of the week nobody is expected to work: 0 = Sunday … 6 = Saturday
+  payPeriodStart      Int           @default(1) @map("pay_period_start") // day of the month a pay period starts (1–28); 1 = calendar month
   status              CompanyStatus @default(ACTIVE)
   planId              String        @map("plan_id") @db.Uuid
   plan                Plan          @relation(fields: [planId], references: [id])
@@ -77,6 +79,9 @@ model Company {
   attendance    AttendanceDay[]
   pings         LocationPing[]
   workLocations WorkLocation[]
+  departments   Department[]
+  holidays      Holiday[]
+  corrections   AttendanceCorrection[]
   notifications Notification[]
   priceBooks    PriceBook[]
   targets       SalesTarget[]
@@ -122,60 +127,67 @@ enum UserStatus {
 }
 
 model User {
-  id           String     @id @default(uuid()) @db.Uuid
-  companyId    String     @map("company_id") @db.Uuid
-  company      Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  email        String     @unique // unique across all companies: the email decides the company at login
+  id           String      @id @default(uuid()) @db.Uuid
+  companyId    String      @map("company_id") @db.Uuid
+  company      Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  email        String      @unique // unique across all companies: the email decides the company at login
   name         String
   phone        String?
-  passwordHash String     @map("password_hash")
-  status       UserStatus @default(ACTIVE)
-  managerId    String?    @map("manager_id") @db.Uuid
-  manager      User?      @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
-  reports      User[]     @relation("UserManager")
-  lastLoginAt  DateTime?  @map("last_login_at")
-  createdAt    DateTime   @default(now()) @map("created_at")
+  passwordHash String      @map("password_hash")
+  status       UserStatus  @default(ACTIVE)
+  managerId    String?     @map("manager_id") @db.Uuid
+  employeeCode String?     @map("employee_code") // HR: e.g. EMP-014, unique within the company
+  departmentId String?     @map("department_id") @db.Uuid
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  joinedOn     DateTime?   @map("joined_on") @db.Date // absences are counted from here (or from when the user was added)
+  manager      User?       @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports      User[]      @relation("UserManager")
+  lastLoginAt  DateTime?   @map("last_login_at")
+  createdAt    DateTime    @default(now()) @map("created_at")
 
-  roles             UserRole[]
-  teams             TeamMember[]
-  regions           UserRegion[]
-  assignedLeads     Lead[]            @relation("LeadAssignee")
-  createdLeads      Lead[]            @relation("LeadCreator")
-  activities        LeadActivity[]
-  tasks             Task[]            @relation("TaskAssignee")
-  createdTasks      Task[]            @relation("TaskCreator")
-  createdQuotes     Quote[]           @relation("QuoteCreator")
-  approvedQuotes    Quote[]           @relation("QuoteApprover")
-  approvalRequests  ApprovalRequest[] @relation("ApprovalRequester")
-  approvalDecisions ApprovalRequest[] @relation("ApprovalDecider")
-  visits            Visit[]           @relation("VisitAssignee")
-  scheduledVisits   Visit[]           @relation("VisitCreator")
-  attendance        AttendanceDay[]
-  pings             LocationPing[]
-  notifications     Notification[]
-  managedProjects   Project[]         @relation("ProjectManager")
-  projectSteps      ProjectStep[]     @relation("StepOwner")
-  doneSteps         ProjectStep[]     @relation("StepDoneBy")
-  raisedIssues      ProjectIssue[]    @relation("IssueRaiser")
-  assignedIssues    ProjectIssue[]    @relation("IssueAssignee")
-  projectDocs       ProjectDocument[]
-  projectEvents     ProjectEvent[]
-  loggedPayments    CustomerPayment[] @relation("PaymentLogger")
-  decidedPayments   CustomerPayment[] @relation("PaymentDecider")
-  claims            Claim[]           @relation("ClaimOwner")
-  decidedClaims     Claim[]           @relation("ClaimDecider")
-  stockMoves        StockMove[]       @relation("StockMover")
-  createdPos        PurchaseOrder[]   @relation("PoCreator")
-  decidedPos        PurchaseOrder[]   @relation("PoDecider")
-  dispatches        Dispatch[]        @relation("DispatchCreator")
-  loggedReturns     StockReturn[]     @relation("ReturnLogger")
-  checkedReturns    StockReturn[]     @relation("ReturnChecker")
-  createdAmcs       AmcContract[]     @relation("AmcCreator")
-  assignedTickets   ServiceTicket[]   @relation("TicketAssignee")
-  raisedTickets     ServiceTicket[]   @relation("TicketRaiser")
-  closedTickets     ServiceTicket[]   @relation("TicketCloser")
-  ticketEvents      TicketEvent[]
+  roles              UserRole[]
+  teams              TeamMember[]
+  regions            UserRegion[]
+  assignedLeads      Lead[]                 @relation("LeadAssignee")
+  createdLeads       Lead[]                 @relation("LeadCreator")
+  activities         LeadActivity[]
+  tasks              Task[]                 @relation("TaskAssignee")
+  createdTasks       Task[]                 @relation("TaskCreator")
+  createdQuotes      Quote[]                @relation("QuoteCreator")
+  approvedQuotes     Quote[]                @relation("QuoteApprover")
+  approvalRequests   ApprovalRequest[]      @relation("ApprovalRequester")
+  approvalDecisions  ApprovalRequest[]      @relation("ApprovalDecider")
+  visits             Visit[]                @relation("VisitAssignee")
+  scheduledVisits    Visit[]                @relation("VisitCreator")
+  attendance         AttendanceDay[]
+  corrections        AttendanceCorrection[] @relation("CorrectionUser")
+  decidedCorrections AttendanceCorrection[] @relation("CorrectionDecider")
+  pings              LocationPing[]
+  notifications      Notification[]
+  managedProjects    Project[]              @relation("ProjectManager")
+  projectSteps       ProjectStep[]          @relation("StepOwner")
+  doneSteps          ProjectStep[]          @relation("StepDoneBy")
+  raisedIssues       ProjectIssue[]         @relation("IssueRaiser")
+  assignedIssues     ProjectIssue[]         @relation("IssueAssignee")
+  projectDocs        ProjectDocument[]
+  projectEvents      ProjectEvent[]
+  loggedPayments     CustomerPayment[]      @relation("PaymentLogger")
+  decidedPayments    CustomerPayment[]      @relation("PaymentDecider")
+  claims             Claim[]                @relation("ClaimOwner")
+  decidedClaims      Claim[]                @relation("ClaimDecider")
+  stockMoves         StockMove[]            @relation("StockMover")
+  createdPos         PurchaseOrder[]        @relation("PoCreator")
+  decidedPos         PurchaseOrder[]        @relation("PoDecider")
+  dispatches         Dispatch[]             @relation("DispatchCreator")
+  loggedReturns      StockReturn[]          @relation("ReturnLogger")
+  checkedReturns     StockReturn[]          @relation("ReturnChecker")
+  createdAmcs        AmcContract[]          @relation("AmcCreator")
+  assignedTickets    ServiceTicket[]        @relation("TicketAssignee")
+  raisedTickets      ServiceTicket[]        @relation("TicketRaiser")
+  closedTickets      ServiceTicket[]        @relation("TicketCloser")
+  ticketEvents       TicketEvent[]
 
+  @@unique([companyId, employeeCode])
   @@index([companyId])
   @@map("users")
 }
@@ -677,6 +689,8 @@ model AttendanceDay {
   endOdometer   Int?          @map("end_odometer")
   routeKm       Float?        @map("route_km") // from GPS points, worked out at day end
   note          String?
+  regularized   Boolean       @default(false) // times set or fixed by an approved correction
+  fieldDuty     Boolean       @default(false) @map("field_duty") // a day out on duty, recorded afterwards
 
   @@unique([companyId, userId, date])
   @@index([companyId, date])
@@ -1571,4 +1585,72 @@ model TicketEvent {
 
   @@index([ticketId])
   @@map("ticket_events")
+}
+
+// ───────── Phase 9: HR (departments, holidays, attendance corrections) ─────────
+
+model Department {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+  users     User[]
+
+  @@unique([companyId, name])
+  @@map("departments")
+}
+
+/// A day off for everyone. Not counted as an absence.
+model Holiday {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  date      DateTime @db.Date
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([companyId, date])
+  @@map("holidays")
+}
+
+enum CorrectionKind {
+  MISSED_DAY // forgot to start the day at all
+  FIELD_DUTY // out on duty without the app (no signal, phone dead)
+  MISSED_OUT // started but never ended the day
+  WRONG_TIMES // the recorded times are wrong
+}
+
+enum CorrectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+/// A request to fix one day's attendance. Approving it writes the day (marked regularized).
+model AttendanceCorrection {
+  id           String           @id @default(uuid()) @db.Uuid
+  companyId    String           @map("company_id") @db.Uuid
+  company      Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId       String           @map("user_id") @db.Uuid
+  user         User             @relation("CorrectionUser", fields: [userId], references: [id], onDelete: Cascade)
+  date         DateTime         @db.Date
+  kind         CorrectionKind
+  inTime       String?          @map("in_time") // "09:30", company time; null = keep what was recorded
+  outTime      String?          @map("out_time")
+  recordedIn   DateTime?        @map("recorded_in") // what the day showed when the request was made
+  recordedOut  DateTime?        @map("recorded_out")
+  reason       String
+  status       CorrectionStatus @default(PENDING)
+  decidedById  String?          @map("decided_by_id") @db.Uuid
+  decidedBy    User?            @relation("CorrectionDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decidedAt    DateTime?        @map("decided_at")
+  decisionNote String?          @map("decision_note")
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  @@index([companyId, status])
+  @@index([userId, date])
+  @@map("attendance_corrections")
 }

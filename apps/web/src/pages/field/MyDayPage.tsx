@@ -7,6 +7,7 @@ import { get, post } from '../../lib/api';
 import { shortDate } from '../../lib/ops';
 import { StepDoneModal } from '../ops/ProjectDetailPage';
 import MyServiceVisits from '../amc/MyServiceVisits';
+import MyCorrections from '../hr/MyCorrections';
 import { useMe } from '../../lib/auth';
 import { waLink } from '../../lib/sales';
 import { directionsLink, distLabel, getPosition, GpsError, useMyVisits, useToday, type Visit } from '../../lib/field';
@@ -140,6 +141,7 @@ export default function MyDayPage() {
 
       {me?.modules?.includes('operations') && <MyJobs />}
       {me?.modules?.includes('amc') && <MyServiceVisits />}
+      <MyCorrections />
 
       <DayDialog mode={dayDialog} field={field} startOdometer={day?.startOdometer ?? null} onClose={() => setDayDialog(null)} />
       <CheckOutModal visit={checkingOut} stages={visits.data?.stages ?? []} onClose={() => setCheckingOut(null)}
