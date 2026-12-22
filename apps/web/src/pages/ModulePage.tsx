@@ -10,6 +10,7 @@ export default function ModulePage() {
   if (isLoading || !usage) return <Spinner />;
   const m = usage.modules.find((x) => x.key === module);
   if (!m || !m.enabled) return <Navigate to="/" replace />;
+  if (m.key === 'sales') return <Navigate to="/sales" replace />;
   const Icon = MODULE_ICONS[m.key] ?? Hammer;
   return (
     <div className="mx-auto max-w-4xl">

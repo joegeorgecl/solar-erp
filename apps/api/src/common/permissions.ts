@@ -42,6 +42,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'leads.delete', label: 'Delete leads', group: 'Sales', module: 'sales' },
   { key: 'sales.dashboard', label: 'View sales dashboard', group: 'Sales', module: 'sales' },
   { key: 'sales.settings', label: 'Manage sources, stages and assignment rules', group: 'Sales', module: 'sales' },
+  { key: 'tasks.assign', label: 'Give tasks to other people', group: 'Organisation' },
 ];
 
 export const ALL_PERMISSION_KEYS = PERMISSIONS.map((p) => p.key);
@@ -52,7 +53,7 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   {
     name: 'Manager',
     description: 'Sees the whole team and assigns work',
-    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard'],
+    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign'],
   },
   { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },
   { name: 'Telecaller', description: 'Calls and qualifies assigned leads', permissions: ['leads.view_own', 'leads.create', 'leads.edit'] },

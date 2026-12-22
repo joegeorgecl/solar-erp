@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { DEFAULT_ROLES } from '../common/permissions';
+import { ensureSalesDefaults } from '../sales/defaults';
 
 export interface NewCompany {
   code: string;
@@ -35,6 +36,7 @@ export async function provisionCompany(db: PrismaClient, input: NewCompany) {
         roles: { create: { companyId: c.id, roleId: adminRole.id } },
       },
     });
+    await ensureSalesDefaults(tx, c.id);
     await tx.auditLog.create({
       data: { companyId: c.id, action: 'company.create', entity: 'company', entityId: c.id, data: { admin: user.email } },
     });

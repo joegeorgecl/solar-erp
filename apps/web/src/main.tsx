@@ -20,6 +20,12 @@ import RolesPage from './pages/settings/RolesPage';
 import TeamsPage from './pages/settings/TeamsPage';
 import RegionsPage from './pages/settings/RegionsPage';
 import AuditPage from './pages/settings/AuditPage';
+import LeadsPage from './pages/sales/LeadsPage';
+import LeadDetailPage from './pages/sales/LeadDetailPage';
+import SalesDashboardPage from './pages/sales/SalesDashboardPage';
+import ImportPage from './pages/sales/ImportPage';
+import SalesSettingsPage from './pages/sales/SalesSettingsPage';
+import TasksPage from './pages/TasksPage';
 import CompaniesPage from './pages/platform/CompaniesPage';
 import CompanyDetailPage from './pages/platform/CompanyDetailPage';
 import PlansPage from './pages/platform/PlansPage';
@@ -53,6 +59,12 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/" element={<Gate area="user"><AppLayout /></Gate>}>
               <Route index element={<HomePage />} />
               <Route path="m/:module" element={<ModulePage />} />
+              <Route path="sales" element={<SalesDashboardPage />} />
+              <Route path="sales/leads" element={<LeadsPage />} />
+              <Route path="sales/leads/:id" element={<LeadDetailPage />} />
+              <Route path="sales/import" element={<ImportPage />} />
+              <Route path="sales/settings" element={<SalesSettingsPage />} />
+              <Route path="tasks" element={<TasksPage />} />
               <Route path="settings" element={<SettingsLayout />}>
                 <Route index element={<Navigate to="profile" replace />} />
                 <Route path="profile" element={<ProfilePage />} />

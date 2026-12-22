@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlertTriangle, Boxes, Briefcase, CalendarClock, FileText, Home, LogOut, Menu, MessageCircle, Settings, TrendingUp, UserCheck, Wrench, X,
+  AlertTriangle, Boxes, CheckSquare, Briefcase, CalendarClock, FileText, Home, LogOut, Menu, MessageCircle, Settings, TrendingUp, UserCheck, Wrench, X,
 } from 'lucide-react';
 import { get } from '../lib/api';
-import { useLogout, useMe } from '../lib/auth';
+import { useCan, useLogout, useMe } from '../lib/auth';
 import type { Usage } from '../lib/types';
 import { cx } from './ui';
 
@@ -20,6 +20,12 @@ export const MODULE_ICONS: Record<string, typeof Home> = {
   hr: UserCheck,
 };
 
+/** Where each module opens. Modules not built yet use the placeholder page. */
+export const moduleHome = (key: string) => (key === 'sales' ? '/sales' : `/m/${key}`);
+
+const subCls = ({ isActive }: { isActive: boolean }) =>
+  cx('block rounded-md py-1.5 pl-10 pr-3 text-sm', isActive ? 'text-white' : 'text-slate-400 hover:text-white');
+
 export function useUsage() {
   return useQuery({ queryKey: ['usage'], queryFn: () => get<Usage>('/company/usage') });
 }
@@ -33,6 +39,7 @@ export default function AppLayout() {
   const logout = useLogout();
   const [open, setOpen] = useState(false);
   const loc = useLocation();
+  const can = useCan();
 
   const enabled = usage?.modules.filter((m) => m.enabled) ?? [];
   const nearlyFull = usage?.items.filter((i) => i.limit > 0 && i.used / i.limit >= 0.9) ?? [];
@@ -47,12 +54,26 @@ export default function AppLayout() {
         </div>
       </Link>
 
-      <nav className="flex-1 space-y-1 overflow-y-auto" onClick={() => setOpen(false)}>
+      <nav className="flex-1 space-y-1 overflow-y-auto" onClick={(e) => (e.target as HTMLElement).closest('a') && setOpen(false)}>
         <NavLink to="/" end className={navCls}><Home className="size-4" /> Home</NavLink>
+        <NavLink to="/tasks" className={navCls}><CheckSquare className="size-4" /> My tasks</NavLink>
         <div className="px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-slate-500">Modules</div>
         {enabled.map((m) => {
           const Icon = MODULE_ICONS[m.key] ?? Home;
-          return <NavLink key={m.key} to={`/m/${m.key}`} className={navCls}><Icon className="size-4" /> {m.name}</NavLink>;
+          const home = moduleHome(m.key);
+          return (
+            <div key={m.key}>
+              <NavLink to={home} end={m.key !== 'sales'} className={navCls}><Icon className="size-4" /> {m.name}</NavLink>
+              {m.key === 'sales' && loc.pathname.startsWith('/sales') && (
+                <div className="mt-1 space-y-0.5">
+                  <NavLink to="/sales" end className={subCls}>Dashboard</NavLink>
+                  <NavLink to="/sales/leads" className={subCls}>Leads</NavLink>
+                  {can('leads.import') && <NavLink to="/sales/import" className={subCls}>Import</NavLink>}
+                  {can('sales.settings') && <NavLink to="/sales/settings" className={subCls}>Sales settings</NavLink>}
+                </div>
+              )}
+            </div>
+          );
         })}
         <div className="pt-5" />
         <NavLink to="/settings" className={navCls}><Settings className="size-4" /> Settings</NavLink>

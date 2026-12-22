@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import { ArrowRight, Lock } from 'lucide-react';
-import { MODULE_ICONS, useUsage } from '../components/AppLayout';
+import { MODULE_ICONS, moduleHome, useUsage } from '../components/AppLayout';
 import { Card, PageHeader, Spinner, cx } from '../components/ui';
 import { useMe } from '../lib/auth';
 
@@ -32,7 +32,7 @@ export default function HomePage() {
               </div>
             </Card>
           );
-          return m.enabled ? <Link key={m.key} to={`/m/${m.key}`}>{body}</Link> : <Link key={m.key} to="/settings/plan">{body}</Link>;
+          return m.enabled ? <Link key={m.key} to={moduleHome(m.key)}>{body}</Link> : <Link key={m.key} to="/settings/plan">{body}</Link>;
         })}
       </div>
     </div>

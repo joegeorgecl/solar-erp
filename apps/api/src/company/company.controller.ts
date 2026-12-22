@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Patch } from '@nestjs/common';
-import { IsEmail, IsOptional, IsString } from 'class-validator';
+import { IsEmail, IsOptional, IsString, IsTimeZone } from 'class-validator';
 import { Auth, AuthContext, RequirePermissions } from '../common/auth';
 import { MODULES } from '../common/permissions';
 import { PrismaService } from '../prisma/prisma.service';
@@ -11,6 +11,7 @@ class UpdateCompanyDto {
   @IsOptional() @IsString() phone?: string;
   @IsOptional() @IsString() address?: string;
   @IsOptional() @IsString() gstin?: string;
+  @IsOptional() @IsTimeZone() timezone?: string;
 }
 
 @Controller('company')
@@ -22,7 +23,7 @@ export class CompanyController {
     return this.prisma.tenant(auth.companyId, (tx) =>
       tx.company.findUniqueOrThrow({
         where: { id: auth.companyId },
-        select: { id: true, code: true, name: true, email: true, phone: true, address: true, gstin: true, createdAt: true },
+        select: { id: true, code: true, name: true, email: true, phone: true, address: true, gstin: true, timezone: true, createdAt: true },
       }),
     );
   }

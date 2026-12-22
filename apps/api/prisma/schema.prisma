@@ -54,6 +54,7 @@ model Company {
   phone     String?
   address   String?
   gstin     String?
+  timezone  String        @default("Asia/Kolkata") // IANA name; decides what "today" means for this company
   status    CompanyStatus @default(ACTIVE)
   planId    String        @map("plan_id") @db.Uuid
   plan      Plan          @relation(fields: [planId], references: [id])
@@ -63,6 +64,7 @@ model Company {
   roles     Role[]
   teams     Team[]
   regions   Region[]
+  leads     Lead[]
 
   @@map("companies")
 }
@@ -92,6 +94,11 @@ model User {
   roles        UserRole[]
   teams        TeamMember[]
   regions      UserRegion[]
+  assignedLeads Lead[]         @relation("LeadAssignee")
+  createdLeads  Lead[]         @relation("LeadCreator")
+  activities    LeadActivity[]
+  tasks         Task[]         @relation("TaskAssignee")
+  createdTasks  Task[]         @relation("TaskCreator")
 
   @@index([companyId])
   @@map("users")
@@ -158,6 +165,7 @@ model Region {
   children  Region[]     @relation("RegionTree")
   createdAt DateTime     @default(now()) @map("created_at")
   users     UserRegion[]
+  leads     Lead[]
 
   @@unique([companyId, name])
   @@map("regions")
@@ -186,4 +194,167 @@ model AuditLog {
 
   @@index([companyId, createdAt])
   @@map("audit_logs")
+}
+
+// ───────── Sales CRM (Phase 2) ─────────
+
+enum StageKind {
+  OPEN // still being worked
+  WON  // order closed
+  LOST // lost / not feasible
+}
+
+model LeadStage {
+  id        String    @id @default(uuid()) @db.Uuid
+  companyId String    @map("company_id") @db.Uuid
+  name      String
+  color     String    @default("slate") // slate, blue, amber, green, red, violet…
+  sortOrder Int       @default(0) @map("sort_order")
+  kind      StageKind @default(OPEN)
+  isDefault Boolean   @default(false) @map("is_default") // new leads start here
+  leads     Lead[]
+
+  @@unique([companyId, name])
+  @@map("lead_stages")
+}
+
+model LeadSource {
+  id        String  @id @default(uuid()) @db.Uuid
+  companyId String  @map("company_id") @db.Uuid
+  name      String
+  active    Boolean @default(true)
+  leads     Lead[]
+
+  @@unique([companyId, name])
+  @@map("lead_sources")
+}
+
+enum Intent {
+  HOT
+  WARM
+  COLD
+}
+
+model Lead {
+  id             String         @id @default(uuid()) @db.Uuid
+  companyId      String         @map("company_id") @db.Uuid
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code           String // LD-0001, numbered per company
+  name           String
+  phone          String
+  altPhone       String?        @map("alt_phone")
+  email          String?
+  address        String?
+  city           String?
+  pincode        String?
+  regionId       String?        @map("region_id") @db.Uuid
+  region         Region?        @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  sourceId       String?        @map("source_id") @db.Uuid
+  source         LeadSource?    @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  stageId        String         @map("stage_id") @db.Uuid
+  stage          LeadStage      @relation(fields: [stageId], references: [id])
+  intent         Intent         @default(WARM)
+  segment        String? // e.g. Residential / Commercial
+  requirement    String? // what the customer wants
+  estimatedValue Int?           @map("estimated_value") // rupees
+  assignedToId   String?        @map("assigned_to_id") @db.Uuid
+  assignedTo     User?          @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdById    String?        @map("created_by_id") @db.Uuid
+  createdBy      User?          @relation("LeadCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  nextFollowUpAt DateTime?      @map("next_follow_up_at")
+  lastActivityAt DateTime?      @map("last_activity_at")
+  latestRemark   String?        @map("latest_remark")
+  closedAt       DateTime?      @map("closed_at")
+  lostReason     String?        @map("lost_reason")
+  custom         Json           @default("{}") // company-defined fields (Phase 3)
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+  activities     LeadActivity[]
+  tasks          Task[]
+
+  @@unique([companyId, code])
+  @@index([companyId, stageId])
+  @@index([companyId, assignedToId])
+  @@index([companyId, phone])
+  @@index([companyId, nextFollowUpAt])
+  @@map("leads")
+}
+
+enum ActivityType {
+  CREATED
+  NOTE
+  CALL
+  VISIT
+  STAGE
+  ASSIGN
+  EDIT
+}
+
+model LeadActivity {
+  id        String       @id @default(uuid()) @db.Uuid
+  companyId String       @map("company_id") @db.Uuid
+  leadId    String       @map("lead_id") @db.Uuid
+  lead      Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  userId    String?      @map("user_id") @db.Uuid
+  user      User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  type      ActivityType
+  outcome   String? // call outcome, e.g. Connected / No answer
+  remark    String?
+  data      Json?
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  @@index([leadId, createdAt])
+  @@index([companyId, createdAt])
+  @@map("lead_activities")
+}
+
+/// Hands new leads to people automatically, in turn (round robin).
+model AssignmentRule {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  name      String
+  sourceId  String?  @map("source_id") @db.Uuid // null = any source
+  regionId  String?  @map("region_id") @db.Uuid // null = any region
+  userIds   String[] @map("user_ids")
+  cursor    Int      @default(0) // whose turn is next
+  active    Boolean  @default(true)
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("assignment_rules")
+}
+
+enum TaskStatus {
+  OPEN
+  DONE
+}
+
+model Task {
+  id           String     @id @default(uuid()) @db.Uuid
+  companyId    String     @map("company_id") @db.Uuid
+  title        String
+  description  String?
+  dueAt        DateTime?  @map("due_at")
+  status       TaskStatus @default(OPEN)
+  assignedToId String     @map("assigned_to_id") @db.Uuid
+  assignedTo   User       @relation("TaskAssignee", fields: [assignedToId], references: [id], onDelete: Cascade)
+  createdById  String?    @map("created_by_id") @db.Uuid
+  createdBy    User?      @relation("TaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  leadId       String?    @map("lead_id") @db.Uuid
+  lead         Lead?      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  completedAt  DateTime?  @map("completed_at")
+  createdAt    DateTime   @default(now()) @map("created_at")
+
+  @@index([companyId, assignedToId, status])
+  @@map("tasks")
+}
+
+/// Per-company running numbers (lead codes, later quotes, invoices…).
+model Counter {
+  companyId String @map("company_id") @db.Uuid
+  key       String
+  value     Int    @default(0)
+
+  @@id([companyId, key])
+  @@map("counters")
 }
