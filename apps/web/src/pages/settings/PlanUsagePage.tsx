@@ -7,7 +7,7 @@ export default function PlanUsagePage() {
   if (isLoading || !data) return <Spinner />;
   return (
     <div className="space-y-6">
-      <PageHeader title="Plan & usage" subtitle={`Your organisation is on the ${data.plan.name} plan. To upgrade, contact your Babu ERP account manager.`} />
+      <PageHeader title="Plan & usage" subtitle={`Your organisation is on the ${data.plan.name} plan. To upgrade, contact your Solar ERP account manager.`} />
       <div className="grid gap-4 sm:grid-cols-2">
         {data.items.map((i) => (
           <Card key={i.key} className="p-5">

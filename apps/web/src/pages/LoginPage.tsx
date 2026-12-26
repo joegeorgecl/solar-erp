@@ -30,8 +30,8 @@ export default function LoginPage() {
     <div className="grid min-h-full lg:grid-cols-2">
       <div className="hidden flex-col justify-between bg-gradient-to-br from-brand-700 via-brand-600 to-indigo-500 p-12 text-white lg:flex">
         <div className="flex items-center gap-3 text-lg font-semibold">
-          <div className="grid size-9 place-items-center rounded-lg bg-white/15 font-bold">B</div>
-          Babu ERP
+          <div className="grid size-9 place-items-center rounded-lg bg-white/15 font-bold">S</div>
+          Solar ERP
         </div>
         <div>
           <h2 className="text-4xl font-semibold leading-tight">Run sales, projects and service<br />from one place.</h2>
@@ -41,7 +41,7 @@ export default function LoginPage() {
             <li className="flex gap-3"><ShieldCheck className="size-5 shrink-0" /> Your company's data stays yours</li>
           </ul>
         </div>
-        <p className="text-sm text-brand-100">© {new Date().getFullYear()} Babu ERP</p>
+        <p className="text-sm text-brand-100">© {new Date().getFullYear()} Solar ERP</p>
       </div>
 
       <div className="flex items-center justify-center p-6">

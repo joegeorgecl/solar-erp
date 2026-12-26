@@ -1,6 +1,6 @@
 {
-  "name": "Babu ERP",
-  "short_name": "Babu ERP",
+  "name": "Solar ERP",
+  "short_name": "Solar ERP",
   "start_url": "/my-day",
   "scope": "/",
   "display": "standalone",

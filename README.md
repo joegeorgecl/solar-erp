@@ -1,4 +1,4 @@
-# Babu ERP
+# Solar ERP
 
 Multi-company CRM / ERP. One app, one database; each client company only ever sees its own data.
 

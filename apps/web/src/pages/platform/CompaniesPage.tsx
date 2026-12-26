@@ -33,7 +33,7 @@ export default function CompaniesPage() {
     <div>
       <PageHeader
         title="Client companies"
-        subtitle="Every company using Babu ERP. Each one sees only its own data."
+        subtitle="Every company using Solar ERP. Each one sees only its own data."
         actions={<Button onClick={() => { create.reset(); setForm({ ...blank, planId: plans.data?.[0]?.id ?? '' }); setOpen(true); }}><Plus className="size-4" /> New company</Button>}
       />
       <div className="mb-6 grid gap-4 sm:grid-cols-3">

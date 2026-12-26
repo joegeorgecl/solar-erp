@@ -12,7 +12,7 @@ const bin = (n) => resolve(pkgDir, 'native/bin', n + (process.platform === 'win3
 
 const root = resolve(import.meta.dirname, '../../..', '.data');
 const dataDir = resolve(root, 'pg');
-const PORT = '5433';
+const PORT = '5434';
 
 // pg_ctl start keeps its output handles open; ignore them so this script returns.
 const start = () => {

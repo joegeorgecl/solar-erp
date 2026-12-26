@@ -25,8 +25,28 @@ async function bootstrap() {
   app.enableCors({ origin: process.env.WEB_ORIGIN?.split(',') ?? true });
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
   app.useGlobalFilters(new ErrorsFilter());
+  serveWeb(app);
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port);
   console.log(`API ready on http://localhost:${port}/api`);
 }
+/**
+ * In production one server runs everything: if the web app has been built (apps/web/dist),
+ * serve its files and send every other non-API page to index.html so app links work.
+ * In development Vite serves the web app instead, and this does nothing.
+ */
+function serveWeb(app: NestExpressApplication) {
+  const webDir = process.env.WEB_DIST ?? resolve(__dirname, '../../web/dist');
+  const indexFile = resolve(webDir, 'index.html');
+  if (!existsSync(indexFile)) return;
+  // Built file names carry a content hash, so they can be cached for a long time.
+  app.useStaticAssets(webDir, { index: false, maxAge: '30d', immutable: true });
+  app.use((req: any, res: any, next: () => void) => {
+    if (req.method !== 'GET' || req.path === '/api' || req.path.startsWith('/api/')) return next();
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(indexFile);
+  });
+  console.log(`Serving the web app from ${webDir}`);
+}
+
 bootstrap();

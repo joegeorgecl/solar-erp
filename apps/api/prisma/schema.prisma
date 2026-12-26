@@ -1,4 +1,4 @@
-// Babu ERP — Phase 1 schema.
+// Solar ERP — Phase 1 schema.
 // One shared database. Every company-owned table has company_id, and
 // PostgreSQL row-level security (see migrations/*_rls) stops one company seeing another's rows.
 

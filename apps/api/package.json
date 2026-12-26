@@ -9,7 +9,8 @@
     "start": "node dist/main.js",
     "migrate": "prisma migrate deploy",
     "seed": "ts-node --project tsconfig.seed.json prisma/seed.ts",
-    "generate": "prisma generate"
+    "generate": "prisma generate",
+    "create-admin": "node scripts/create-admin.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.14",

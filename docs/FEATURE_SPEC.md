@@ -1,4 +1,4 @@
-# Babu ERP — Feature Specification
+# Solar ERP — Feature Specification
 
 Multi-company (multi-tenant) CRM + ERP for project-based businesses (sales → installation → service).
 Feature reference: a walkthrough of an existing solar-installer ERP (Dec 2026). Our design, naming and branding are our own.
