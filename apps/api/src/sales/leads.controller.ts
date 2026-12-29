@@ -32,6 +32,8 @@ class LeadFields {
   @IsOptional() @nullable() @IsString() address?: string | null;
   @IsOptional() @nullable() @IsString() city?: string | null;
   @IsOptional() @nullable() @IsString() pincode?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) state?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) district?: string | null;
   @IsOptional() @nullable() @IsUUID() regionId?: string | null;
   @IsOptional() @nullable() @IsUUID() sourceId?: string | null;
   @IsOptional() @IsIn(INTENTS) intent?: (typeof INTENTS)[number];
@@ -74,6 +76,8 @@ class CreateLeadDto extends LeadFields {
   @IsString() @MinLength(5, { message: 'Phone number looks too short' }) phone: string;
   @IsOptional() @IsUUID() stageId?: string;
   @IsOptional() @nullable() @IsUUID() assignedToId?: string | null;
+  @IsOptional() @nullable() @IsUUID() telecallerId?: string | null;
+  @IsOptional() @nullable() @IsUUID() managerId?: string | null;
   @IsOptional() @IsString() @MaxLength(2000) remark?: string;
   @IsOptional() @IsBoolean() allowDuplicate?: boolean;
 }
@@ -84,13 +88,19 @@ class StageDto {
   @IsOptional() @IsString() lostReason?: string;
 }
 
+export const LEAD_ROLES = { executive: 'assignedToId', telecaller: 'telecallerId', manager: 'managerId' } as const;
+const ROLE_NAME = { executive: 'Sales executive', telecaller: 'Telecaller', manager: 'Manager' } as const;
+
 class AssignDto {
   @nullable() @IsUUID() assignedToId: string | null;
+  /** Which of the lead's people this sets; the sales executive when left out. */
+  @IsOptional() @IsIn(Object.keys(LEAD_ROLES)) role?: keyof typeof LEAD_ROLES;
 }
 
 class BulkAssignDto {
   @IsArray() @ArrayNotEmpty() @ArrayMaxSize(1000) @IsUUID('4', { each: true }) leadIds: string[];
   @nullable() @IsUUID() assignedToId: string | null;
+  @IsOptional() @IsIn(Object.keys(LEAD_ROLES)) role?: keyof typeof LEAD_ROLES;
 }
 
 class ActivityDto {
@@ -132,6 +142,7 @@ class ListQuery {
   @IsOptional() @IsUUID() regionId?: string;
   @IsOptional() @IsIn(INTENTS) intent?: (typeof INTENTS)[number];
   @IsOptional() @IsString() assignedToId?: string; // a user id, or "none"
+  @IsOptional() @IsString() telecallerId?: string; // a user id, or "none"
   @IsOptional() @IsIn(['today', 'overdue', 'upcoming']) due?: string;
   @IsOptional() @IsIn(['open', 'won', 'lost']) status?: string;
   @IsOptional() @IsString() q?: string;
@@ -145,6 +156,8 @@ const leadInclude = {
   source: { select: { id: true, name: true } },
   region: { select: { id: true, name: true } },
   assignedTo: { select: { id: true, name: true } },
+  telecaller: { select: { id: true, name: true } },
+  manager: { select: { id: true, name: true } },
   createdBy: { select: { id: true, name: true } },
 } satisfies Prisma.LeadInclude;
 
@@ -238,12 +251,16 @@ export class LeadsController {
       if (dto.assignedToId && dto.assignedToId !== auth.id && !auth.permissions.has('leads.assign')) {
         throw new ForbiddenException('You can only create leads for yourself');
       }
+      for (const id of [dto.telecallerId, dto.managerId]) {
+        if (id && id !== auth.id && !auth.permissions.has('leads.assign')) throw new ForbiddenException('You can only create leads for yourself');
+        await this.checkAssignee(tx, id);
+      }
       // Someone who can only see their own leads keeps the lead they just made.
       if (assignedToId === null && !auth.permissions.has('leads.assign')) assignedToId = auth.id;
 
       const stageId = dto.stageId ?? (await this.defaultStage(tx));
       const code = await nextCode(tx, auth.companyId, 'lead', auth.timezone);
-      const { allowDuplicate: _a, remark, stageId: _s, assignedToId: _as, custom: _c, ...fields } = dto;
+      const { allowDuplicate: _a, remark, stageId: _s, assignedToId: _as, telecallerId, managerId, custom: _c, ...fields } = dto;
       const lead = await tx.lead.create({
         data: {
           ...this.clean(fields),
@@ -254,6 +271,8 @@ export class LeadsController {
           code,
           stageId,
           assignedToId: assignedToId ?? null,
+          telecallerId: telecallerId ?? null,
+          managerId: managerId ?? null,
           createdById: auth.id,
           latestRemark: remark || null,
           lastActivityAt: new Date(),
@@ -328,9 +347,11 @@ export class LeadsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await this.findVisible(tx, auth, id);
       await this.checkAssignee(tx, dto.assignedToId);
-      const lead = await tx.lead.update({ where: { id }, data: { assignedToId: dto.assignedToId }, include: leadInclude });
-      await this.log(tx, auth, id, 'ASSIGN', { data: { to: lead.assignedTo?.name ?? 'Nobody' } });
-      await this.tellAssignee(tx, auth, lead);
+      const role = dto.role ?? 'executive';
+      const lead = await tx.lead.update({ where: { id }, data: { [LEAD_ROLES[role]]: dto.assignedToId }, include: leadInclude });
+      const who = role === 'executive' ? lead.assignedTo : role === 'telecaller' ? lead.telecaller : lead.manager;
+      await this.log(tx, auth, id, 'ASSIGN', { data: { to: who?.name ?? 'Nobody', ...(role !== 'executive' && { role: ROLE_NAME[role] }) } });
+      await this.tellAssignee(tx, auth, { ...lead, assignedToId: dto.assignedToId });
       return lead;
     });
   }
@@ -342,10 +363,11 @@ export class LeadsController {
       await this.checkAssignee(tx, dto.assignedToId);
       const visible = await tx.lead.findMany({ where: { AND: [await leadScope(tx, auth), { id: { in: dto.leadIds } }] }, select: { id: true } });
       const ids = visible.map((l) => l.id);
-      await tx.lead.updateMany({ where: { id: { in: ids } }, data: { assignedToId: dto.assignedToId } });
+      const role = dto.role ?? 'executive';
+      await tx.lead.updateMany({ where: { id: { in: ids } }, data: { [LEAD_ROLES[role]]: dto.assignedToId } });
       const to = dto.assignedToId ? (await tx.user.findUnique({ where: { id: dto.assignedToId }, select: { name: true } }))?.name : 'Nobody';
       await tx.leadActivity.createMany({
-        data: ids.map((leadId) => ({ companyId: auth.companyId, leadId, userId: auth.id, type: 'ASSIGN' as const, data: { to, bulk: true } })),
+        data: ids.map((leadId) => ({ companyId: auth.companyId, leadId, userId: auth.id, type: 'ASSIGN' as const, data: { to, bulk: true, ...(role !== 'executive' && { role: ROLE_NAME[role] }) } })),
       });
       if (ids.length) {
         await notify(tx, auth.companyId, auth.id, [dto.assignedToId], {
@@ -527,6 +549,7 @@ export class LeadsController {
     if (q.regionId) and.push({ regionId: q.regionId });
     if (q.intent) and.push({ intent: q.intent });
     if (q.assignedToId) and.push({ assignedToId: q.assignedToId === 'none' ? null : q.assignedToId });
+    if (q.telecallerId) and.push({ telecallerId: q.telecallerId === 'none' ? null : q.telecallerId });
     if (q.due) and.push(this.dueWhere(q.due, tz));
     if (q.status) and.push({ stage: { kind: q.status.toUpperCase() as any } });
     if (q.q?.trim()) {

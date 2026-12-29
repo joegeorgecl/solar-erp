@@ -7,8 +7,8 @@ import { plain, round2 } from '../common/decimal';
 import { notify, usersWithPermission } from '../common/notify';
 import { nextCode } from '../common/numbering';
 import { PrismaService, Tx } from '../prisma/prisma.service';
-import { today } from '../ops/workflow';
-import { serialsIn } from './serials';
+import { event, today } from '../ops/workflow';
+import { cleanSerials, serialsIn } from './serials';
 import { allocateArrivals, applyMove, averageIn, q3 } from './stock';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -22,9 +22,14 @@ class LineDto {
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) taxRate: number;
 }
 
+export const FLOW_TYPES = ['standard', 'direct_site', 'structure'] as const;
+
 class PoDto {
   @IsUUID() vendorId: string;
   @IsUUID() warehouseId: string;
+  /** standard: into the warehouse. direct_site: the vendor delivers to a project's site. structure: fabricated mounting structure. */
+  @IsOptional() @IsIn(FLOW_TYPES) flowType?: (typeof FLOW_TYPES)[number];
+  @IsOptional() @nullable() @IsUUID() projectId?: string | null;
   @IsOptional() @nullable() @Matches(DATE) expectedOn?: string | null;
   @IsOptional() @nullable() @IsString() @MaxLength(1000) notes?: string | null;
   @IsArray() @ArrayMinSize(1, { message: 'Add at least one item' }) @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => LineDto) lines: LineDto[];
@@ -83,7 +88,7 @@ export class PoController {
       const [items, counts, overdue] = await Promise.all([
         tx.purchaseOrder.findMany({
           where, orderBy: { createdAt: 'desc' }, take: 300,
-          include: { vendor: { select: { id: true, name: true } }, warehouse: { select: { name: true } }, createdBy: { select: { name: true } }, lines: { select: { qty: true, received: true } } },
+          include: { vendor: { select: { id: true, name: true } }, warehouse: { select: { name: true } }, project: { select: { id: true, code: true, name: true } }, createdBy: { select: { name: true } }, lines: { select: { qty: true, received: true } } },
         }),
         tx.purchaseOrder.groupBy({ by: ['status'], _count: true }),
         tx.purchaseOrder.count({ where: { status: { in: ['ORDERED', 'PARTIAL'] }, expectedOn: { lt: t0 } } }),
@@ -106,7 +111,7 @@ export class PoController {
       const po = await tx.purchaseOrder.findUnique({
         where: { id },
         include: {
-          vendor: true, warehouse: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } }, decidedBy: { select: { name: true } },
+          vendor: true, warehouse: { select: { id: true, name: true } }, project: { select: { id: true, code: true, name: true, city: true } }, createdBy: { select: { id: true, name: true } }, decidedBy: { select: { name: true } },
           lines: { orderBy: { sort: 'asc' }, include: { item: { select: { id: true, sku: true, name: true, unit: true, serialTracked: true } } } },
         },
       });
@@ -198,11 +203,14 @@ export class PoController {
         await averageIn(tx, line.itemId, r.qty, num(line.rate));
         await applyMove(tx, { companyId: auth.companyId, warehouseId: po.warehouseId, itemId: line.itemId, type: 'RECEIPT', qty: r.qty, unitCost: num(line.rate), poId: id, reference: dto.reference?.trim() ? `${po.number} · ${dto.reference.trim()}` : po.number, note: dto.note?.trim() || null, userId: auth.id });
         await tx.poLine.update({ where: { id: line.id }, data: { received: q3(num(line.received) + r.qty) } });
+        if (po.flowType === 'direct_site' && po.projectId) await this.toSite(tx, auth, po, line, r);
       }
       const after = await tx.poLine.findMany({ where: { poId: id } });
       const full = after.every((l) => num(l.received) >= num(l.qty) - 0.0005);
       await tx.purchaseOrder.update({ where: { id }, data: { status: full ? 'RECEIVED' : 'PARTIAL' } });
-      await allocateArrivals(tx, auth.companyId, po.warehouseId, got.map((g) => po.lines.find((l) => l.id === g.lineId)!.itemId), auth.id);
+      // Direct-to-site goods are already at the site; anything else may fill projects waiting for stock.
+      if (po.flowType !== 'direct_site') await allocateArrivals(tx, auth.companyId, po.warehouseId, got.map((g) => po.lines.find((l) => l.id === g.lineId)!.itemId), auth.id);
+      else if (po.projectId) await event(tx, auth.companyId, po.projectId, auth.id, `Vendor delivered straight to site on ${po.number}`);
       if (po.createdById) await notify(tx, auth.companyId, auth.id, [po.createdById], { kind: 'po_received', title: `${po.number} ${full ? 'received in full' : 'partly received'}`, body: null, link: `/inv/pos/${id}` });
       return { status: full ? 'RECEIVED' : 'PARTIAL' };
     });
@@ -247,11 +255,36 @@ export class PoController {
   private header(dto: PoDto) {
     const subtotal = round2(dto.lines.reduce((a, l) => a + l.qty * l.rate, 0));
     const tax = round2(dto.lines.reduce((a, l) => a + (l.qty * l.rate * l.taxRate) / 100, 0));
-    return { expectedOn: dto.expectedOn ? new Date(dto.expectedOn + 'T00:00:00Z') : null, notes: dto.notes?.trim() || null, subtotal, tax, total: round2(subtotal + tax) };
+    return {
+      expectedOn: dto.expectedOn ? new Date(dto.expectedOn + 'T00:00:00Z') : null, notes: dto.notes?.trim() || null, subtotal, tax, total: round2(subtotal + tax),
+      flowType: dto.flowType ?? 'standard', projectId: dto.projectId ?? null,
+    };
   }
 
   private lines(dto: PoDto, companyId: string) {
     return dto.lines.map((l, i) => ({ companyId, itemId: l.itemId, qty: l.qty, rate: l.rate, taxRate: l.taxRate, sort: i }));
+  }
+
+  /**
+   * The vendor delivered to the site: the receipt goes through the warehouse books and straight out to the project,
+   * so cost and the project's material list stay right.
+   */
+  private async toSite(tx: Tx, auth: AuthContext, po: { id: string; number: string; warehouseId: string; projectId: string | null }, line: { itemId: string; rate: Prisma.Decimal; item: { serialTracked: boolean; name: string } }, r: { qty: number; serials?: string[] }) {
+    const projectId = po.projectId!;
+    await applyMove(tx, { companyId: auth.companyId, warehouseId: po.warehouseId, itemId: line.itemId, type: 'DISPATCH', qty: -r.qty, unitCost: num(line.rate), projectId, poId: po.id, reference: `${po.number} · straight to site`, userId: auth.id });
+    const m = await tx.projectMaterial.findUnique({ where: { projectId_itemId: { projectId, itemId: line.itemId } } });
+    if (m) {
+      const dispatched = q3(num(m.dispatched) + r.qty);
+      await tx.projectMaterial.update({ where: { id: m.id }, data: { dispatched, qty: Math.max(num(m.qty), q3(dispatched + num(m.reserved))) } });
+    } else {
+      await tx.projectMaterial.create({ data: { companyId: auth.companyId, projectId, itemId: line.itemId, qty: r.qty, dispatched: r.qty, note: `From ${po.number}, straight to site`, sort: 999 } });
+    }
+    if (line.item.serialTracked && r.serials?.length) {
+      await tx.itemSerial.updateMany({
+        where: { itemId: line.itemId, serial: { in: cleanSerials(r.serials, '') }, poId: po.id, status: 'IN_STOCK' },
+        data: { status: 'DISPATCHED', projectId, warehouseId: null, dispatchedAt: new Date() },
+      });
+    }
   }
 
   private async checkRefs(tx: Tx, dto: PoDto) {
@@ -261,6 +294,13 @@ export class PoController {
       tx.item.count({ where: { id: { in: [...new Set(dto.lines.map((l) => l.itemId))] } } }),
     ]);
     if (!v || !v.active) throw new BadRequestException('Pick an active vendor');
+    if (v.blacklisted) throw new BadRequestException(`${v.name} is blacklisted: ${v.blacklistReason ?? 'no new orders'}`);
+    if (dto.flowType === 'direct_site' && !dto.projectId) throw new BadRequestException('A direct-to-site order needs the project it goes to');
+    if (dto.projectId) {
+      const p = await tx.project.findUnique({ where: { id: dto.projectId }, select: { status: true } });
+      if (!p) throw new BadRequestException('Unknown project');
+      if (p.status === 'COMPLETED' || p.status === 'CANCELLED') throw new BadRequestException('That project is closed');
+    }
     if (!w || !w.active) throw new BadRequestException('Pick an open warehouse');
     if (items !== new Set(dto.lines.map((l) => l.itemId)).size) throw new BadRequestException('Unknown item on the order');
     if (new Set(dto.lines.map((l) => l.itemId)).size !== dto.lines.length) throw new BadRequestException('An item appears twice; put it on one line');

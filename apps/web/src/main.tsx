@@ -11,6 +11,8 @@ import AppLayout from './components/AppLayout';
 import PlatformLayout from './components/PlatformLayout';
 import HomePage from './pages/HomePage';
 import ModulePage from './pages/ModulePage';
+import { DocsCasePage, DocsEscalationsPage, DocsPipelinePage, DocsQueuePage } from './pages/docs/DocsPages';
+import { DocsSettingsPage } from './pages/docs/DocsSettings';
 import SettingsLayout from './pages/settings/SettingsLayout';
 import ProfilePage from './pages/settings/ProfilePage';
 import OrganisationPage from './pages/settings/OrganisationPage';
@@ -42,11 +44,13 @@ import PlannerPage from './pages/ops/PlannerPage';
 import PaymentsPage from './pages/ops/PaymentsPage';
 import ClaimsPage from './pages/ops/ClaimsPage';
 import OpsReportsPage from './pages/ops/OpsReportsPage';
+import TeamPage from './pages/ops/TeamPage';
 import OpsSettingsPage from './pages/ops/OpsSettingsPage';
 import { WorkOrderDetailPage, WorkOrderPrintPage, WorkOrdersPage } from './pages/ops/WorkOrders';
 import ItemsPage, { ItemDetailPage } from './pages/inv/ItemsPage';
 import LedgerPage from './pages/inv/LedgerPage';
 import DispatchPage from './pages/inv/DispatchPage';
+import RoutesPage from './pages/inv/RoutesPage';
 import { PoDetailPage, PoFormPage, PosPage, VendorsPage } from './pages/inv/PurchasePages';
 import { DemandPage, InvDashboardPage, StockAwayPage } from './pages/inv/InvPages';
 import { CostPage, InvReportsPage, InvSettingsPage } from './pages/inv/CostReportsSettings';
@@ -105,6 +109,11 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/" element={<Gate area="user"><AppLayout /></Gate>}>
               <Route index element={<HomePage />} />
               <Route path="m/:module" element={<ModulePage />} />
+              <Route path="docs" element={<DocsPipelinePage />} />
+              <Route path="docs/cases/:id" element={<DocsCasePage />} />
+              <Route path="docs/queue" element={<DocsQueuePage />} />
+              <Route path="docs/escalations" element={<DocsEscalationsPage />} />
+              <Route path="docs/settings" element={<DocsSettingsPage />} />
               <Route path="sales" element={<SalesDashboardPage />} />
               <Route path="sales/leads" element={<LeadsPage />} />
               <Route path="sales/leads/:id" element={<LeadDetailPage />} />
@@ -132,6 +141,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="inv/pos/:id/edit" element={<PoFormPage />} />
               <Route path="inv/vendors" element={<VendorsPage />} />
               <Route path="inv/dispatch" element={<DispatchPage />} />
+              <Route path="inv/routes" element={<RoutesPage />} />
               <Route path="inv/away" element={<StockAwayPage />} />
               <Route path="inv/cost" element={<CostPage />} />
               <Route path="inv/reports" element={<InvReportsPage />} />
@@ -149,6 +159,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="ops/payments" element={<PaymentsPage />} />
               <Route path="ops/claims" element={<ClaimsPage />} />
               <Route path="ops/reports" element={<OpsReportsPage />} />
+              <Route path="ops/team" element={<TeamPage />} />
               <Route path="ops/settings" element={<OpsSettingsPage />} />
               <Route path="ops/work-orders" element={<WorkOrdersPage />} />
               <Route path="ops/work-orders/:id" element={<WorkOrderDetailPage />} />

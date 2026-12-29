@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, FileText, Handshake, Percent, ShieldCheck, X } from 'lucide-react';
+import { Check, FileText, Handshake, Landmark, Percent, ShieldCheck, X } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Spinner, cx, fmtDate, useToast } from '../../components/ui';
 import { get, post } from '../../lib/api';
 import { openFile } from '../../lib/field';
 import { money, type Approval } from '../../lib/quotes';
 
 const COLOR = { PENDING: 'amber', APPROVED: 'green', REJECTED: 'red', CANCELLED: 'gray' } as const;
-type Kind = '' | 'QUOTE_DISCOUNT' | 'ORDER_CLOSURE';
+type Kind = '' | 'QUOTE_DISCOUNT' | 'ORDER_CLOSURE' | 'SUBSIDY_ROOM';
 
 export default function ApprovalsPage() {
   const qc = useQueryClient();
@@ -32,7 +32,7 @@ export default function ApprovalsPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Approvals" subtitle={data?.canDecide ? 'Discounts above a salesperson’s limit or below the floor price, and orders waiting to be closed.' : 'What you have sent for approval.'} />
+      <PageHeader title="Approvals" subtitle={data?.canDecide ? 'Discounts above a salesperson’s limit or below the floor price, orders waiting to be closed, and extra places on a full subsidy scheme.' : 'What you have sent for approval.'} />
       <div className="mb-4 flex flex-wrap items-center gap-3 border-b border-slate-200">
         {(['pending', 'all'] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)} className={cx('-mb-px border-b-2 px-4 py-2 text-sm font-medium', tab === t ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>
@@ -40,7 +40,7 @@ export default function ApprovalsPage() {
           </button>
         ))}
         <div className="mb-1.5 ml-auto flex gap-1">
-          {([['', 'Everything'], ['QUOTE_DISCOUNT', 'Discounts'], ['ORDER_CLOSURE', 'Order closures']] as const).map(([k, l]) => (
+          {([['', 'Everything'], ['QUOTE_DISCOUNT', 'Discounts'], ['ORDER_CLOSURE', 'Order closures'], ['SUBSIDY_ROOM', 'Subsidy room']] as const).map(([k, l]) => (
             <button key={k} onClick={() => setKind(k)} className={cx('rounded-full px-3 py-1 text-sm', kind === k ? 'bg-slate-900 text-white' : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50')}>{l}</button>
           ))}
         </div>
@@ -55,11 +55,11 @@ export default function ApprovalsPage() {
           )}
           {data.items.map((a) => (
             <Card key={a.id} className="flex flex-wrap items-start gap-4 p-4">
-              <div className={cx('grid size-9 shrink-0 place-items-center rounded-lg', a.type === 'ORDER_CLOSURE' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700')}>
-                {a.type === 'ORDER_CLOSURE' ? <Handshake className="size-5" /> : <Percent className="size-5" />}
+              <div className={cx('grid size-9 shrink-0 place-items-center rounded-lg', a.type === 'ORDER_CLOSURE' ? 'bg-emerald-50 text-emerald-700' : a.type === 'SUBSIDY_ROOM' ? 'bg-sky-50 text-sky-700' : 'bg-amber-50 text-amber-700')}>
+                {a.type === 'ORDER_CLOSURE' ? <Handshake className="size-5" /> : a.type === 'SUBSIDY_ROOM' ? <Landmark className="size-5" /> : <Percent className="size-5" />}
               </div>
               <div className="min-w-0 flex-1">
-                {a.type === 'ORDER_CLOSURE' ? <ClosureBody a={a} /> : <DiscountBody a={a} />}
+                {a.type === 'ORDER_CLOSURE' ? <ClosureBody a={a} /> : a.type === 'SUBSIDY_ROOM' ? <RoomBody a={a} /> : <DiscountBody a={a} />}
                 <p className="mt-1 text-xs text-slate-500">
                   Asked by {a.requestedBy.name}, {fmtDate(a.createdAt)}{a.note && <> · “{a.note}”</>}
                   {a.decidedBy && <> · {a.status.toLowerCase()} by {a.decidedBy.name}{a.decisionNote && `: ${a.decisionNote}`}</>}
@@ -77,6 +77,7 @@ export default function ApprovalsPage() {
       )}
       <Modal open={!!deciding} title={deciding?.approve ? (closure ? 'Approve and close the order' : 'Approve discount') : (closure ? 'Send the order back' : 'Reject discount')} onClose={() => setDeciding(null)}
         footer={<><Button variant="secondary" onClick={() => setDeciding(null)}>Cancel</Button><Button variant={deciding?.approve ? 'primary' : 'danger'} loading={decide.isPending} onClick={() => decide.mutate()}>{deciding?.approve ? 'Approve' : 'Reject'}</Button></>}>
+        {deciding?.a.type === 'SUBSIDY_ROOM' && <p className="text-sm text-slate-600">{deciding.approve ? 'This customer may go on the scheme even though this period’s places are used up.' : 'The customer will need another scheme, or to wait for the next period.'}</p>}
         {closure && <p className="text-sm text-slate-600">{deciding?.approve ? 'The lead moves to Won and the order counts towards targets and incentives.' : 'The lead stays open so the salesperson can fix the documents and send it again.'}</p>}
         <Field label={closure && !deciding?.approve ? 'What needs fixing?' : 'Note for the salesperson (optional)'}><Input autoFocus value={note} onChange={(e) => setNote(e.target.value)} /></Field>
         <ErrorText error={decide.error} />
@@ -133,6 +134,21 @@ function ClosureBody({ a }: { a: Approval }) {
           ))}
         </div>
       )}
+    </>
+  );
+}
+
+function RoomBody({ a }: { a: Approval }) {
+  const d = a.data as { scheme?: string; used?: number; limit?: number };
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Subsidy room</span>
+        {a.lead ? <Link to={`/sales/leads/${a.lead.id}`} className="text-sm font-semibold text-slate-900 hover:underline">{a.lead.name}</Link> : <span className="text-sm">Lead deleted</span>}
+        {a.lead && <span className="text-xs text-slate-500">{a.lead.code}{a.lead.city && ` · ${a.lead.city}`}</span>}
+        <Badge color={COLOR[a.status]}>{a.status.toLowerCase()}</Badge>
+      </div>
+      <p className="mt-1 text-sm text-slate-700"><b>{d.scheme}</b> has used {d.used} of {d.limit} places this period; one more is asked for.</p>
     </>
   );
 }

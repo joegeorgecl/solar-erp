@@ -50,9 +50,19 @@ class RuleDto {
   @IsOptional() @IsInt() sortOrder?: number;
 }
 
+/** What the printed proposal shows besides the price. */
+class ProposalDto {
+  @IsOptional() @IsString() @MaxLength(3000) intro?: string; // cover note above the items
+  @IsOptional() @IsString() @MaxLength(3000) warranty?: string; // warranty section
+  @IsOptional() @IsString() @MaxLength(2000) bank?: string; // payment / bank details
+  @IsOptional() @IsBoolean() showFigures?: boolean; // generation and savings
+  @IsOptional() @IsBoolean() showSubsidy?: boolean; // expected subsidy and cost after it
+}
+
 class QuoteSettingsDto {
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(8000) quoteTerms?: string | null;
   @IsOptional() @IsInt() @Min(1) @Max(365) quoteValidityDays?: number;
+  @IsOptional() @ValidateNested() @Type(() => ProposalDto) proposal?: ProposalDto;
 }
 
 class RangeQuery {
@@ -125,7 +135,7 @@ export class SalesSettingsController {
   @Get('quote-settings')
   quoteSettings(@Auth() auth: AuthContext) {
     return this.prisma.tenant(auth.companyId, (tx) =>
-      tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { quoteTerms: true, quoteValidityDays: true } }),
+      tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { quoteTerms: true, quoteValidityDays: true, proposalSettings: true } }),
     );
   }
 
@@ -135,8 +145,11 @@ export class SalesSettingsController {
   updateQuoteSettings(@Auth() auth: AuthContext, @Body() dto: QuoteSettingsDto) {
     return this.prisma.admin.company.update({
       where: { id: auth.companyId },
-      data: { quoteTerms: dto.quoteTerms === undefined ? undefined : dto.quoteTerms?.trim() || null, quoteValidityDays: dto.quoteValidityDays },
-      select: { quoteTerms: true, quoteValidityDays: true },
+      data: {
+        quoteTerms: dto.quoteTerms === undefined ? undefined : dto.quoteTerms?.trim() || null, quoteValidityDays: dto.quoteValidityDays,
+        ...(dto.proposal && { proposalSettings: { intro: dto.proposal.intro?.trim() ?? '', warranty: dto.proposal.warranty?.trim() ?? '', bank: dto.proposal.bank?.trim() ?? '', showFigures: dto.proposal.showFigures ?? true, showSubsidy: dto.proposal.showSubsidy ?? true } }),
+      },
+      select: { quoteTerms: true, quoteValidityDays: true, proposalSettings: true },
     });
   }
 

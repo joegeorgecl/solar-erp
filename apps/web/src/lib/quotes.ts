@@ -80,6 +80,10 @@ export interface Approval {
 }
 
 export interface Quote extends Omit<QuoteSummary, 'lead' | 'createdBy'> {
+  capacityKw: number | null;
+  unitsPerDay: number | null;
+  ksebCharges: number | null;
+  subsidyAmount: number | null;
   subtotal: number;
   discountAmount: number;
   taxTotal: number;
@@ -93,7 +97,7 @@ export interface Quote extends Omit<QuoteSummary, 'lead' | 'createdBy'> {
   createdBy: Ref & { email: string; phone: string | null };
   approvedBy: Ref | null;
   approvals: Approval[];
-  company: { name: string; code: string; email: string | null; phone: string | null; address: string | null; gstin: string | null };
+  company: { name: string; code: string; email: string | null; phone: string | null; address: string | null; gstin: string | null; proposalSettings?: Partial<ProposalSettings> };
   myLimit: number;
   canChange: boolean; // made it, or can approve quotes
   canEdit: boolean; // canChange and not yet sent
@@ -153,3 +157,18 @@ export function amountInWords(amount: number) {
   const words = parts.join(' ') || 'Zero';
   return `Rupees ${words}${paise ? ` and ${two(paise)} Paise` : ''} Only`;
 }
+
+/** Generation and cost figures shown on the proposal: units a day, month and year; cost before and after subsidy. */
+export function proposalFigures(q: { total: number; unitsPerDay: number | null; ksebCharges: number | null; subsidyAmount: number | null }) {
+  const day = q.unitsPerDay ?? null;
+  const kseb = q.ksebCharges ?? 0;
+  const before = Math.round((q.total + kseb) * 100) / 100;
+  return {
+    day, month: day == null ? null : Math.round(day * 30), year: day == null ? null : Math.round(day * 365),
+    kseb: q.ksebCharges, subsidy: q.subsidyAmount, before, after: q.subsidyAmount ? Math.round((before - q.subsidyAmount) * 100) / 100 : null,
+  };
+}
+
+/** What the printed proposal shows besides the price (Sales settings → Quotes). */
+export interface ProposalSettings { intro: string; warranty: string; bank: string; showFigures: boolean; showSubsidy: boolean }
+export const proposalOf = (p: Partial<ProposalSettings> | undefined): ProposalSettings => ({ intro: '', warranty: '', bank: '', showFigures: true, showSubsidy: true, ...(p ?? {}) });

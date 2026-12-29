@@ -71,6 +71,19 @@ class DispatchStatusDto {
   @IsOptional() @IsString() @MaxLength(200) proofKey?: string;
   @IsOptional() @IsString() @MaxLength(500) note?: string;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => LineSerialsDto) serials?: LineSerialsDto[]; // leaving: the units on each serial-tracked line
+  // Delivering: how the drop went. partial = some lines short (give them); failed = nothing reached the site.
+  @IsOptional() @IsIn(['delivered', 'partial', 'failed']) dropResult?: 'delivered' | 'partial' | 'failed';
+  @IsOptional() @IsArray() @ArrayMaxSize(150) @ValidateNested({ each: true }) @Type(() => ShortLineDto) short?: ShortLineDto[];
+}
+
+class ShortLineDto {
+  @IsUUID() lineId: string;
+  @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) qty: number;
+}
+
+class ShortOutcomeDto {
+  @IsIn(['resent', 'lost', 'returned']) outcome: 'resent' | 'lost' | 'returned';
+  @IsString() @MaxLength(300) note: string;
 }
 
 class DispatchQuery {
@@ -375,13 +388,53 @@ export class MaterialsController {
         await notify(tx, auth.companyId, auth.id, [d.project.managerId], { kind: 'dispatch', title: `Material on the way: ${d.project.code}`, body: `${d.number} · ${d.project.name}`, link: `/ops/projects/${d.projectId}?tab=materials` });
       } else if (dto.to === 'DELIVERED') {
         if (dto.proofKey && !ownsKey(auth.companyId, dto.proofKey)) throw new BadRequestException('Unknown proof file');
-        await tx.dispatch.update({ where: { id }, data: { status: 'DELIVERED', deliveredAt: new Date(), receivedBy: dto.receivedBy?.trim() || null, proofKey: dto.proofKey ?? null, note: dto.note?.trim() || d.note } });
-        await event(tx, auth.companyId, d.projectId, auth.id, `Dispatch ${d.number} delivered${dto.receivedBy?.trim() ? `, received by ${dto.receivedBy.trim()}` : ''}`);
+        const result = dto.dropResult ?? 'delivered';
+        // What did not reach the site waits in "Stock away → shortages" until someone says what became of it.
+        const shorts = result === 'failed' ? d.lines.map((l) => ({ lineId: l.id, qty: num(l.qty) })) : result === 'partial' ? (dto.short ?? []).filter((x) => x.qty > 0) : [];
+        if (result === 'partial' && !shorts.length) throw new BadRequestException('Say which items fell short');
+        if (result !== 'delivered' && !dto.note?.trim()) throw new BadRequestException('Say what went wrong at the drop');
+        for (const sh of shorts) {
+          const l = d.lines.find((x) => x.id === sh.lineId);
+          if (!l) throw new BadRequestException('A short line is not on this dispatch');
+          if (sh.qty > num(l.qty) + 0.0005) throw new BadRequestException(`${l.item.name}: only ${num(l.qty)} went on this dispatch`);
+          await tx.dispatchLine.update({ where: { id: l.id }, data: { shortQty: sh.qty, shortOutcome: null } });
+        }
+        await tx.dispatch.update({ where: { id }, data: { status: 'DELIVERED', deliveredAt: new Date(), receivedBy: dto.receivedBy?.trim() || null, proofKey: dto.proofKey ?? null, note: dto.note?.trim() || d.note, dropResult: result, dropNote: result === 'delivered' ? null : dto.note!.trim() } });
+        await event(tx, auth.companyId, d.projectId, auth.id, result === 'failed' ? `Dispatch ${d.number} could not be delivered: ${dto.note!.trim()}`
+          : `Dispatch ${d.number} delivered${result === 'partial' ? ` short (${shorts.length} item${shorts.length === 1 ? '' : 's'})` : ''}${dto.receivedBy?.trim() ? `, received by ${dto.receivedBy.trim()}` : ''}`);
+        if (shorts.length) await notify(tx, auth.companyId, auth.id, [d.project.managerId], { kind: 'dispatch', title: `Delivery short: ${d.project.code}`, body: `${d.number} · ${dto.note!.trim()}`, link: `/ops/projects/${d.projectId}?tab=materials` });
       } else {
         await tx.dispatch.update({ where: { id }, data: { status: dto.to, note: dto.note?.trim() || d.note } });
         if (dto.to === 'CANCELLED') await event(tx, auth.companyId, d.projectId, auth.id, `Dispatch ${d.number} cancelled; the material stays held`);
       }
       await syncTriggers(tx, auth.companyId, d.projectId, auth.id);
+      return { ok: true };
+    });
+  }
+
+  /** What became of material that fell short at a drop: sent again, lost on the way, or brought back. */
+  @Post('dispatch-lines/:lineId/short')
+  @RequirePermissions('dispatch.manage')
+  resolveShort(@Auth() auth: AuthContext, @Param('lineId', ParseUUIDPipe) lineId: string, @Body() dto: ShortOutcomeDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const l = await tx.dispatchLine.findUnique({ where: { id: lineId }, include: { dispatch: { include: { project: true } }, material: true, item: { select: { id: true, name: true, unit: true, serialTracked: true } } } });
+      if (!l || !l.shortQty || num(l.shortQty) <= 0) throw new NotFoundException('No shortage on this line');
+      if (l.shortOutcome) throw new BadRequestException('This shortage is already settled');
+      if (dto.note.trim().length < 3) throw new BadRequestException('Add a short note');
+      const qty = num(l.shortQty), d = l.dispatch, m = l.material;
+      if (dto.outcome === 'returned') {
+        // Back in the warehouse it left from, waiting in "returns to check".
+        await tx.projectMaterial.update({ where: { id: m.id }, data: { returned: q3(num(m.returned) + qty) } });
+        await moveSerials(tx, auth.companyId, l.item, qty, undefined, { exact: false, from: ['DISPATCHED'], where: { dispatchId: d.id }, to: { status: 'RETURNED', warehouseId: d.warehouseId }, place: 'on this dispatch' });
+        await tx.stockReturn.create({ data: { companyId: auth.companyId, warehouseId: d.warehouseId, itemId: l.itemId, projectId: d.projectId, qty, source: 'site', reason: `Short at drop (${d.number}): ${dto.note.trim()}`, createdById: auth.id } });
+      } else if (dto.outcome === 'lost') {
+        // Gone: the project still needs it, so it counts as not sent.
+        await tx.projectMaterial.update({ where: { id: m.id }, data: { dispatched: q3(Math.max(0, num(m.dispatched) - qty)) } });
+        await moveSerials(tx, auth.companyId, l.item, qty, undefined, { exact: false, from: ['DISPATCHED'], where: { dispatchId: d.id }, to: { status: 'WRITTEN_OFF' }, place: 'on this dispatch' });
+      }
+      await tx.dispatchLine.update({ where: { id: lineId }, data: { shortOutcome: dto.outcome, shortNote: dto.note.trim() } });
+      const word = { resent: 'sent again', lost: 'lost in transit', returned: 'brought back to the warehouse' }[dto.outcome];
+      await event(tx, auth.companyId, d.projectId, auth.id, `${q3(qty)} ${l.item.unit} ${l.item.name} short on ${d.number}: ${word} · ${dto.note.trim()}`);
       return { ok: true };
     });
   }

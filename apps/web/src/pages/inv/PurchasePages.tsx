@@ -6,12 +6,13 @@ import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select
 import { get, patch, post } from '../../lib/api';
 import { SerialBox, serialsOk, splitSerials } from '../../components/serials';
 import { useCan } from '../../lib/auth';
-import { downloadCsv, rupees, shortDate, todayKey } from '../../lib/ops';
-import { PO_STATUS, qty, useInvMeta, type PoStatus } from '../../lib/inv';
+import { downloadCsv, INDIAN_STATES, rupees, shortDate, todayKey } from '../../lib/ops';
+import { FLOW_TYPE, PO_STATUS, qty, useInvMeta, VENDOR_CATEGORIES, type FlowType, type PoStatus } from '../../lib/inv';
 
 interface PoRow {
   id: string; number: string; status: PoStatus; vendor: { id: string; name: string }; warehouse: { name: string }; createdBy: { name: string } | null;
   orderedOn: string | null; expectedOn: string | null; total: number; createdAt: string; overdue: boolean; ordered: number; received: number;
+  flowType: FlowType; project: { id: string; code: string; name: string } | null;
 }
 interface PoList { items: PoRow[]; counts: Partial<Record<PoStatus | 'overdue', number>>; can: { create: boolean; approve: boolean; receive: boolean } }
 
@@ -49,12 +50,12 @@ export function PosPage() {
         <div className="w-52"><Select aria-label="Vendor" value={vendorId} onChange={(e) => setVendorId(e.target.value)}><option value="">All vendors</option>{meta?.vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</Select></div>
       </div>
       {isLoading ? <Spinner /> : (
-        <Table head={['Order', 'Vendor', 'Warehouse', 'Expected', 'Received', 'Total', 'Status']} empty={!data?.items.length}>
+        <Table head={['Order', 'Vendor', 'Deliver to', 'Expected', 'Received', 'Total', 'Status']} empty={!data?.items.length}>
           {data?.items.map((p) => (
             <tr key={p.id} className="hover:bg-slate-50">
               <td className="px-4 py-3"><Link to={`/inv/pos/${p.id}`} className="font-medium hover:text-brand-700">{p.number}</Link><div className="text-xs text-slate-500">{shortDate(p.createdAt)} · {p.createdBy?.name ?? '—'}</div></td>
-              <td className="px-4 py-3">{p.vendor.name}</td>
-              <td className="px-4 py-3 text-slate-600">{p.warehouse.name}</td>
+              <td className="px-4 py-3">{p.vendor.name}{p.flowType !== 'standard' && <div className="text-xs text-brand-700">{FLOW_TYPE[p.flowType].label}</div>}</td>
+              <td className="px-4 py-3 text-slate-600">{p.flowType === 'direct_site' && p.project ? <>Site: {p.project.code}<div className="text-xs text-slate-500">{p.project.name}</div></> : p.warehouse.name}</td>
               <td className={cx('px-4 py-3', p.overdue && 'font-medium text-red-600')}>{shortDate(p.expectedOn)}{p.overdue && ' · late'}</td>
               <td className="px-4 py-3 tabular-nums text-slate-600">{qty(p.received)} / {qty(p.ordered)}</td>
               <td className="px-4 py-3 font-medium tabular-nums">{rupees(p.total)}</td>
@@ -67,8 +68,9 @@ export function PosPage() {
   );
 }
 
-interface PoDetail extends Omit<PoRow, 'vendor' | 'warehouse'> {
+interface PoDetail extends Omit<PoRow, 'vendor' | 'warehouse' | 'project'> {
   vendor: { id: string; name: string; phone: string | null; email: string | null; gstin: string | null; address: string | null };
+  project: { id: string; code: string; name: string; city: string | null } | null;
   warehouse: { id: string; name: string };
   notes: string | null; subtotal: number; tax: number; decidedBy: { name: string } | null; decidedAt: string | null; decisionNote: string | null; createdById: string | null;
   lines: { id: string; itemId: string; qty: number; rate: number; taxRate: number; received: number; item: { id: string; sku: string; name: string; unit: string; serialTracked: boolean } }[];
@@ -94,7 +96,7 @@ export function PoDetailPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-3"><h1 className="text-2xl font-semibold">{po.number}</h1><Badge color={s.color}>{s.label}</Badge>{po.overdue && <Badge color="red">Overdue</Badge>}</div>
-          <p className="mt-1 text-sm text-slate-500">{po.vendor.name} → {po.warehouse.name} · raised {fmtDate(po.createdAt)} by {po.createdBy?.name ?? '—'}</p>
+          <p className="mt-1 text-sm text-slate-500">{po.vendor.name} → {po.flowType === 'direct_site' && po.project ? <>site of <Link to={`/ops/projects/${po.project.id}`} className="underline">{po.project.code} {po.project.name}</Link></> : po.warehouse.name}{po.flowType !== 'standard' && <> · {FLOW_TYPE[po.flowType].label}</>}{po.flowType === 'structure' && po.project && <> for {po.project.code}</>} · raised {fmtDate(po.createdAt)} by {po.createdBy?.name ?? '—'}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {po.can.edit && <Link to={`/inv/pos/${po.id}/edit`}><Button variant="secondary"><Pencil className="size-4" /> Edit</Button></Link>}
@@ -158,8 +160,10 @@ function ReceiveModal({ po, onClose, onDone }: { po: PoDetail; onClose: () => vo
   });
   return (
     <Modal open title={`Receive goods: ${po.number}`} onClose={onClose} wide
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!open.some((l) => Number(got[l.id]) > 0) || !serialsReady} onClick={() => save.mutate()}>Add to stock</Button></>}>
-      <p className="text-sm text-slate-500">Enter what actually arrived at {po.warehouse.name}. Projects waiting for these items get their share right away.</p>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!open.some((l) => Number(got[l.id]) > 0) || !serialsReady} onClick={() => save.mutate()}>{po.flowType === 'direct_site' ? 'Delivered at site' : 'Add to stock'}</Button></>}>
+      <p className="text-sm text-slate-500">{po.flowType === 'direct_site' && po.project
+        ? <>Enter what the vendor delivered at the site of {po.project.code} {po.project.name}. It is booked through {po.warehouse.name} and straight onto the project's materials.</>
+        : <>Enter what actually arrived at {po.warehouse.name}. Projects waiting for these items get their share right away.</>}</p>
       <table className="w-full text-sm">
         <thead className="text-xs text-slate-500"><tr><th className="pb-2 text-left font-medium">Item</th><th className="pb-2 text-right font-medium">Still due</th><th className="w-32 pb-2 text-right font-medium">Arrived now</th></tr></thead>
         <tbody>{open.map((l) => (
@@ -211,12 +215,12 @@ export function PoFormPage() {
   const can = useCan();
   const { data: meta } = useInvMeta();
   const { data: po } = useQuery({ queryKey: ['inv-po', id], queryFn: () => get<PoDetail>(`/inv/pos/${id}`), enabled: !!id });
-  const [h, setH] = useState<{ vendorId: string; warehouseId: string; expectedOn: string; notes: string } | null>(null);
+  const [h, setH] = useState<{ vendorId: string; warehouseId: string; expectedOn: string; notes: string; flowType: FlowType; projectId: string } | null>(null);
   const [lines, setLines] = useState<Line[] | null>(null);
   const [adding, setAdding] = useState(false);
 
-  const head = h ?? (po ? { vendorId: po.vendor.id, warehouseId: po.warehouse.id, expectedOn: po.expectedOn?.slice(0, 10) ?? '', notes: po.notes ?? '' }
-    : { vendorId: '', warehouseId: params.get('warehouseId') || meta?.warehouses.find((w) => w.isDefault)?.id || '', expectedOn: '', notes: '' });
+  const head = h ?? (po ? { vendorId: po.vendor.id, warehouseId: po.warehouse.id, expectedOn: po.expectedOn?.slice(0, 10) ?? '', notes: po.notes ?? '', flowType: po.flowType, projectId: po.project?.id ?? '' }
+    : { vendorId: '', warehouseId: params.get('warehouseId') || meta?.warehouses.find((w) => w.isDefault)?.id || '', expectedOn: '', notes: '', flowType: (params.get('flow') as FlowType) || 'standard', projectId: params.get('projectId') || '' });
   const prefill = useMemo<Line[]>(() => (params.get('items') ?? '').split(',').filter(Boolean).map((p) => {
     const [itemId, n] = p.split(':');
     const it = meta?.items.find((i) => i.id === itemId);
@@ -231,7 +235,7 @@ export function PoFormPage() {
 
   const save = useMutation({
     mutationFn: (submit: boolean) => {
-      const body = { ...head, expectedOn: head.expectedOn || null, notes: head.notes || null, submit, lines: rows.filter((r) => r.itemId).map((r) => ({ itemId: r.itemId, qty: Number(r.qty), rate: Number(r.rate) || 0, taxRate: Number(r.taxRate) || 0 })) };
+      const body = { ...head, projectId: head.flowType === 'standard' ? null : head.projectId || null, expectedOn: head.expectedOn || null, notes: head.notes || null, submit, lines: rows.filter((r) => r.itemId).map((r) => ({ itemId: r.itemId, qty: Number(r.qty), rate: Number(r.rate) || 0, taxRate: Number(r.taxRate) || 0 })) };
       return id ? patch<{ id: string }>(`/inv/pos/${id}`, body) : post<{ id: string }>('/inv/pos', body);
     },
     onSuccess: (r, submit) => {
@@ -241,7 +245,7 @@ export function PoFormPage() {
     },
   });
   if (!meta || (id && !po)) return <Spinner />;
-  const ok = head.vendorId && head.warehouseId && rows.some((r) => r.itemId) && rows.every((r) => !r.itemId || Number(r.qty) > 0);
+  const ok = head.vendorId && head.warehouseId && (head.flowType !== 'direct_site' || head.projectId) && rows.some((r) => r.itemId) && rows.every((r) => !r.itemId || Number(r.qty) > 0);
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <Link to={id ? `/inv/pos/${id}` : '/inv/pos'} className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800"><ArrowLeft className="size-4" /> Back</Link>
@@ -253,8 +257,21 @@ export function PoFormPage() {
             <Button variant="secondary" onClick={() => setAdding(true)} aria-label="New vendor"><Plus className="size-4" /></Button>
           </div>
         </Field>
-        <Field label="Deliver to"><Select value={head.warehouseId} onChange={(e) => setH({ ...head, warehouseId: e.target.value })}>{meta.warehouses.filter((w) => w.active).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></Field>
+        <Field label="Flow" hint={FLOW_TYPE[head.flowType].hint}>
+          <Select value={head.flowType} onChange={(e) => setH({ ...head, flowType: e.target.value as FlowType })}>{Object.entries(FLOW_TYPE).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</Select>
+        </Field>
         <Field label="Expected by"><Input type="date" value={head.expectedOn} onChange={(e) => setH({ ...head, expectedOn: e.target.value })} /></Field>
+        {head.flowType !== 'standard' && (
+          <Field label={head.flowType === 'direct_site' ? 'Site (project)' : 'For project (optional)'}>
+            <Select value={head.projectId} onChange={(e) => setH({ ...head, projectId: e.target.value })}>
+              <option value="">{head.flowType === 'direct_site' ? 'Pick the project' : 'Not for one project'}</option>
+              {meta.projects.map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}{p.city ? `, ${p.city}` : ''}</option>)}
+            </Select>
+          </Field>
+        )}
+        <Field label={head.flowType === 'direct_site' ? 'Booked through' : 'Deliver to'} hint={head.flowType === 'direct_site' ? 'The warehouse whose books it passes through.' : undefined}>
+          <Select value={head.warehouseId} onChange={(e) => setH({ ...head, warehouseId: e.target.value })}>{meta.warehouses.filter((w) => w.active && (w.kind ?? 'warehouse') === 'warehouse').map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select>
+        </Field>
       </Card>
 
       <Card className="overflow-x-auto p-5">
@@ -293,61 +310,135 @@ export function PoFormPage() {
   );
 }
 
-export interface Vendor { id: string; name: string; contactName: string | null; phone: string | null; email: string | null; gstin: string | null; address: string | null; notes: string | null; active: boolean; orders: number; purchased: number; lastOrder: string | null; openOrders: number }
+export interface Vendor {
+  id: string; name: string; contactName: string | null; phone: string | null; email: string | null; gstin: string | null; address: string | null; notes: string | null; active: boolean;
+  gstCategory: string | null; pan: string | null; tdsCategory: string | null; companyType: string | null; categories: string[]; city: string | null; state: string | null; rating: number | null;
+  blacklisted: boolean; blacklistReason: string | null;
+  orders: number; purchased: number; lastOrder: string | null; openOrders: number;
+}
+
+const Stars = ({ n }: { n: number | null }) => (n ? <span className="text-amber-500" title={`Quality ${n} of 5`}>{'★'.repeat(n)}<span className="text-slate-300">{'★'.repeat(5 - n)}</span></span> : <span className="text-slate-400">—</span>);
 
 export function VendorsPage() {
   const can = useCan();
   const [editing, setEditing] = useState<Vendor | 'new' | null>(null);
+  const [banning, setBanning] = useState<Vendor | null>(null);
   const [q, setQ] = useState('');
+  const [showBlack, setShowBlack] = useState(false);
+  const [cat, setCat] = useState('');
   const { data, isLoading } = useQuery({ queryKey: ['inv-vendors'], queryFn: () => get<Vendor[]>('/inv/vendors') });
-  const rows = data?.filter((v) => !q.trim() || [v.name, v.contactName, v.phone, v.gstin].some((x) => x?.toLowerCase().includes(q.trim().toLowerCase())));
+  const rows = data?.filter((v) => (showBlack || !v.blacklisted) && (!cat || v.categories.includes(cat)) && (!q.trim() || [v.name, v.contactName, v.phone, v.gstin, v.city, v.companyType].some((x) => x?.toLowerCase().includes(q.trim().toLowerCase()))));
+  const blackCount = data?.filter((v) => v.blacklisted).length ?? 0;
+  const manage = can('items.manage', 'po.create');
   return (
-    <div className="mx-auto max-w-6xl">
-      <PageHeader title="Vendors" subtitle="Who you buy from, and how much."
-        actions={can('items.manage', 'po.create') && <Button onClick={() => setEditing('new')}><Plus className="size-4" /> New vendor</Button>} />
-      <div className="relative mb-4 w-64"><Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" /><Input placeholder="Name, phone or GSTIN" value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" /></div>
+    <div className="mx-auto max-w-7xl">
+      <PageHeader title="Vendors" subtitle="Who you buy from, what they supply and how good they are."
+        actions={manage && <Button onClick={() => setEditing('new')}><Plus className="size-4" /> New vendor</Button>} />
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="relative w-64"><Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" /><Input placeholder="Name, city, phone or GSTIN" value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" /></div>
+        <div className="w-48"><Select aria-label="Supplies" value={cat} onChange={(e) => setCat(e.target.value)}><option value="">Supplies anything</option>{VENDOR_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</Select></div>
+        {blackCount > 0 && <label className="flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={showBlack} onChange={(e) => setShowBlack(e.target.checked)} /> Show blacklisted ({blackCount})</label>}
+      </div>
       {isLoading ? <Spinner /> : (
-        <Table head={['Vendor', 'Contact', 'GSTIN', 'Orders', 'Purchased', 'Last order', '']} empty={!rows?.length}>
+        <Table head={['Vendor', 'Supplies', 'Contact', 'GST', 'Quality', 'Orders', 'Purchased', '']} empty={!rows?.length}>
           {rows?.map((v) => (
-            <tr key={v.id} className={cx('hover:bg-slate-50', !v.active && 'text-slate-400')}>
-              <td className="px-4 py-3"><Link to={`/inv/pos?status=all`} className="font-medium">{v.name}</Link>{!v.active && <span className="ml-2"><Badge>Inactive</Badge></span>}{v.openOrders > 0 && <div className="text-xs text-amber-700">{v.openOrders} open</div>}</td>
+            <tr key={v.id} className={cx('hover:bg-slate-50', (!v.active || v.blacklisted) && 'text-slate-400')}>
+              <td className="px-4 py-3">
+                <Link to={`/inv/pos?status=all`} className="font-medium">{v.name}</Link>
+                {!v.active && <span className="ml-2"><Badge>Inactive</Badge></span>}
+                {v.blacklisted && <span className="ml-2"><Badge color="red">Blacklisted</Badge></span>}
+                <div className="text-xs text-slate-500">{[v.companyType, v.city].filter(Boolean).join(' · ')}</div>
+                {v.blacklisted && v.blacklistReason && <div className="text-xs text-red-700">{v.blacklistReason}</div>}
+                {v.openOrders > 0 && <div className="text-xs text-amber-700">{v.openOrders} open</div>}
+              </td>
+              <td className="px-4 py-3 text-xs text-slate-600">{v.categories.join(', ') || '—'}</td>
               <td className="px-4 py-3">{v.contactName ?? '—'}<div className="text-xs text-slate-500">{[v.phone, v.email].filter(Boolean).join(' · ')}</div></td>
-              <td className="px-4 py-3 font-mono text-xs">{v.gstin ?? '—'}</td>
+              <td className="px-4 py-3"><span className="font-mono text-xs">{v.gstin ?? '—'}</span>{v.gstCategory && <div className="text-xs text-slate-500">{v.gstCategory}</div>}</td>
+              <td className="px-4 py-3"><Stars n={v.rating} /></td>
               <td className="px-4 py-3 tabular-nums">{v.orders}</td>
               <td className="px-4 py-3 tabular-nums">{rupees(v.purchased)}</td>
-              <td className="px-4 py-3">{shortDate(v.lastOrder, true)}</td>
-              <td className="px-4 py-3 text-right">{can('items.manage', 'po.create') && <button onClick={() => setEditing(v)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label={`Edit ${v.name}`}><Pencil className="size-4" /></button>}</td>
+              <td className="whitespace-nowrap px-4 py-3 text-right">
+                {manage && <button onClick={() => setEditing(v)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label={`Edit ${v.name}`}><Pencil className="size-4" /></button>}
+                {can('items.manage') && <button onClick={() => setBanning(v)} className="ml-1 rounded px-1.5 py-1 text-xs text-slate-500 hover:bg-slate-100 hover:text-red-700">{v.blacklisted ? 'Remove from blacklist' : 'Blacklist'}</button>}
+              </td>
             </tr>
           ))}
         </Table>
       )}
       {editing && <VendorModal vendor={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+      {banning && <BlacklistModal vendor={banning} onClose={() => setBanning(null)} />}
     </div>
+  );
+}
+
+function BlacklistModal({ vendor, onClose }: { vendor: Vendor; onClose: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [reason, setReason] = useState('');
+  const lifting = vendor.blacklisted;
+  const save = useMutation({
+    mutationFn: () => post(`/inv/vendors/${vendor.id}/blacklist`, { blacklisted: !lifting, reason: reason.trim() || undefined }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['inv-vendors'] }); qc.invalidateQueries({ queryKey: ['inv-meta'] }); toast('ok', lifting ? 'Removed from the blacklist' : 'Vendor blacklisted'); onClose(); },
+  });
+  return (
+    <Modal open title={lifting ? `Remove ${vendor.name} from the blacklist` : `Blacklist ${vendor.name}`} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant={lifting ? 'primary' : 'danger'} loading={save.isPending} disabled={!lifting && reason.trim().length < 3} onClick={() => save.mutate()}>{lifting ? 'Remove' : 'Blacklist'}</Button></>}>
+      <p className="text-sm text-slate-600">{lifting ? 'They can be picked on new purchase orders again.' : 'A blacklisted vendor keeps its old orders but cannot be picked on new ones.'}</p>
+      {!lifting && <Field label="Why?"><Input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Sent damaged panels twice, no replacement" /></Field>}
+      <ErrorText error={save.error} />
+    </Modal>
   );
 }
 
 function VendorModal({ vendor, onClose, onSaved }: { vendor: Vendor | null; onClose: () => void; onSaved?: (id: string) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [f, setF] = useState({ name: vendor?.name ?? '', contactName: vendor?.contactName ?? '', phone: vendor?.phone ?? '', email: vendor?.email ?? '', gstin: vendor?.gstin ?? '', address: vendor?.address ?? '', notes: vendor?.notes ?? '', active: vendor?.active ?? true });
+  const { data: meta } = useInvMeta();
+  const [f, setF] = useState({
+    name: vendor?.name ?? '', contactName: vendor?.contactName ?? '', phone: vendor?.phone ?? '', email: vendor?.email ?? '', gstin: vendor?.gstin ?? '', address: vendor?.address ?? '', notes: vendor?.notes ?? '', active: vendor?.active ?? true,
+    gstCategory: vendor?.gstCategory ?? '', pan: vendor?.pan ?? '', tdsCategory: vendor?.tdsCategory ?? '', companyType: vendor?.companyType ?? '', city: vendor?.city ?? '', state: vendor?.state ?? '', rating: vendor?.rating ? String(vendor.rating) : '',
+  });
+  const [cats, setCats] = useState<string[]>(vendor?.categories ?? []);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const save = useMutation({
     mutationFn: () => {
-      const body = { ...f, contactName: f.contactName || null, phone: f.phone || null, email: f.email || null, gstin: f.gstin.trim().toUpperCase() || null, address: f.address || null, notes: f.notes || null };
+      const body = {
+        ...f, contactName: f.contactName || null, phone: f.phone || null, email: f.email || null, gstin: f.gstin.trim().toUpperCase() || null, address: f.address || null, notes: f.notes || null,
+        gstCategory: f.gstCategory || null, pan: f.pan.trim().toUpperCase() || null, tdsCategory: f.tdsCategory || null, companyType: f.companyType || null, city: f.city || null, state: f.state || null,
+        rating: f.rating ? Number(f.rating) : null, categories: cats,
+      };
       return vendor ? patch<{ id: string }>(`/inv/vendors/${vendor.id}`, body) : post<{ id: string }>('/inv/vendors', body);
     },
     onSuccess: (v) => { qc.invalidateQueries({ queryKey: ['inv-vendors'] }); qc.invalidateQueries({ queryKey: ['inv-meta'] }); toast('ok', 'Vendor saved'); onSaved?.(v.id); onClose(); },
   });
   return (
-    <Modal open title={vendor ? `Edit ${vendor.name}` : 'New vendor'} onClose={onClose}
+    <Modal open wide title={vendor ? `Edit ${vendor.name}` : 'New vendor'} onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.name.trim()} onClick={() => save.mutate()}>Save</Button></>}>
-      <Field label="Name"><Input value={f.name} onChange={set('name')} autoFocus /></Field>
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Name"><Input value={f.name} onChange={set('name')} autoFocus /></Field>
+        <Field label="Company type"><Select value={f.companyType} onChange={set('companyType')}><option value="">Not set</option>{meta?.vendorTypes.map((x) => <option key={x}>{x}</option>)}</Select></Field>
+      </div>
+      <Field label="Supplies" group>
+        <div className="flex flex-wrap gap-1.5">
+          {VENDOR_CATEGORIES.map((c) => {
+            const on = cats.includes(c);
+            return <button key={c} type="button" onClick={() => setCats(on ? cats.filter((x) => x !== c) : [...cats, c])} className={cx('rounded-full border px-2.5 py-1 text-xs', on ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50')}>{c}</button>;
+          })}
+        </div>
+      </Field>
       <div className="grid grid-cols-2 gap-4">
         <Field label="Contact person"><Input value={f.contactName} onChange={set('contactName')} /></Field>
         <Field label="Phone"><Input value={f.phone} onChange={set('phone')} /></Field>
         <Field label="Email"><Input value={f.email} onChange={set('email')} /></Field>
-        <Field label="GSTIN"><Input value={f.gstin} onChange={set('gstin')} maxLength={15} /></Field>
+        <Field label="Quality rating"><Select value={f.rating} onChange={set('rating')}><option value="">Not rated</option>{[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} of 5</option>)}</Select></Field>
+        <Field label="GST category"><Select value={f.gstCategory} onChange={set('gstCategory')}><option value="">Not set</option>{meta?.vendorGstCategories.map((x) => <option key={x}>{x}</option>)}</Select></Field>
+        <Field label="GSTIN"><Input value={f.gstin} onChange={set('gstin')} maxLength={15} placeholder="e.g. 32ABCDE1234F1Z5" /></Field>
+        <Field label="PAN"><Input value={f.pan} onChange={set('pan')} maxLength={10} placeholder="ABCDE1234F" /></Field>
+        <Field label="TDS category" hint="e.g. 194C contractor, 194Q purchase"><Input value={f.tdsCategory} onChange={set('tdsCategory')} /></Field>
+        <Field label="City"><Input value={f.city} onChange={set('city')} /></Field>
+        <Field label="State"><Input list="vendor-states" value={f.state} onChange={set('state')} /></Field>
       </div>
+      <datalist id="vendor-states">{INDIAN_STATES.map((x) => <option key={x} value={x} />)}</datalist>
       <Field label="Address"><Input value={f.address} onChange={set('address')} /></Field>
       <Field label="Notes"><Input value={f.notes} onChange={set('notes')} /></Field>
       {vendor && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active (offered on new orders)</label>}

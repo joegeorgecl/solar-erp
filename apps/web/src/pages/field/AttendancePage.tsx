@@ -7,7 +7,7 @@ import { Circle, CircleMarker } from 'react-leaflet';
 import { ChevronLeft, ChevronRight, Crosshair, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { del, get, patch, post } from '../../lib/api';
 import { useCan } from '../../lib/auth';
-import { getPosition, type AttendanceDay, type WorkLocation } from '../../lib/field';
+import { getPosition, LOCATION_KIND, parseLatLng, type AttendanceDay, type WorkLocation } from '../../lib/field';
 import { addDaysKey, downloadCsv, todayKey } from '../../lib/ops';
 import { clock, dayText, hoursText, useCalendar, useDepartments, WEEKDAYS, type Person } from '../../lib/hr';
 import { MapEvents, MapView } from '../../components/Map';
@@ -48,7 +48,7 @@ const DAILY: Record<DailyStatus, { label: string; color: 'green' | 'brand' | 'am
 };
 
 interface DailyRow {
-  user: Person; status: DailyStatus; late: boolean; inAt: string | null; outAt: string | null; minutes: number | null;
+  user: Person; status: DailyStatus; late: boolean; inAt: string | null; outAt: string | null; minutes: number | null; part: 'full' | 'half' | 'short' | null;
   via: string | null; regularized: boolean; km: number | null; visits: number; note: string | null; pendingCorrections: number;
 }
 interface DailyData {
@@ -110,7 +110,7 @@ function Daily() {
               <td className="px-4 py-2.5 text-slate-600">{r.user.role || '—'}</td>
               {deps.on && !!deps.list.length && <td className="px-4 py-2.5 text-slate-600">{r.user.department?.name ?? '—'}</td>}
               <td className="whitespace-nowrap px-4 py-2.5">
-                <Badge color={DAILY[r.status].color}>{DAILY[r.status].label}</Badge> {r.late && <Badge color="amber">Late</Badge>} {r.regularized && <Badge color="gray">Regularised</Badge>}
+                <Badge color={DAILY[r.status].color}>{DAILY[r.status].label}</Badge> {r.late && <Badge color="amber">Late</Badge>} {r.regularized && <Badge color="gray">Regularised</Badge>} {r.part === 'half' && <Badge color="amber">Half day</Badge>} {r.part === 'short' && <Badge color="red">Too short</Badge>}
               </td>
               <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{clock(r.inAt)}</td>
               <td className="whitespace-nowrap px-4 py-2.5 tabular-nums">{clock(r.outAt)}</td>
@@ -133,7 +133,7 @@ function Daily() {
 // ── Report ──
 
 interface PeriodRow {
-  user: Person; workingDays: number; attended: number; late: number; absent: number; missedOut: number; regularized: number;
+  user: Person; workingDays: number; attended: number; halfDays: number; shortDays: number; paidDays: number; late: number; absent: number; missedOut: number; regularized: number;
   holidays: number; weeklyOffs: number; workedOff: number; minutes: number; visits: number; km: number; pendingCorrections: number;
 }
 interface PeriodData { from: string; to: string; today: string; isPayPeriod: boolean; offset: number; rows: PeriodRow[] }
@@ -166,8 +166,8 @@ function Report() {
   });
 
   const exportCsv = () => d && downloadCsv(`attendance-${d.from}-to-${d.to}.csv`,
-    ['Employee', 'Code', 'Role', 'Department', 'Working days', 'Attended', 'Late', 'Absent', 'Missed check-out', 'Regularised', 'Holidays', 'Weekly offs', 'Worked on holiday/off', 'Hours', 'Visits', 'Km', 'Pending corrections'],
-    d.rows.map((r) => [r.user.name, r.user.code, r.user.role, r.user.department?.name, r.workingDays, r.attended, r.late, r.absent, r.missedOut, r.regularized, r.holidays, r.weeklyOffs, r.workedOff, Math.round(r.minutes / 6) / 10, r.visits, r.km, r.pendingCorrections]));
+    ['Employee', 'Code', 'Role', 'Department', 'Working days', 'Attended', 'Half days', 'Too short', 'Days to pay', 'Late', 'Absent', 'Missed check-out', 'Regularised', 'Holidays', 'Weekly offs', 'Worked on holiday/off', 'Hours', 'Visits', 'Km', 'Pending corrections'],
+    d.rows.map((r) => [r.user.name, r.user.code, r.user.role, r.user.department?.name, r.workingDays, r.attended, r.halfDays, r.shortDays, r.paidDays, r.late, r.absent, r.missedOut, r.regularized, r.holidays, r.weeklyOffs, r.workedOff, Math.round(r.minutes / 6) / 10, r.visits, r.km, r.pendingCorrections]));
 
   async function exportDays() {
     if (!d) return;
@@ -213,13 +213,15 @@ function Report() {
       <ErrorText error={q.error} />
       {q.isLoading ? <Spinner /> : d && (
         <>
-          <Table head={['Employee', ...(deps.on && deps.list.length ? ['Department'] : []), 'Work days', 'Present', 'Late', 'Absent', 'No check-out', 'Fixed', 'Holidays', 'Offs', 'Worked off day', 'Hours', 'Visits', 'Km', 'Waiting fixes']} empty={!d.rows.length}>
+          <Table head={['Employee', ...(deps.on && deps.list.length ? ['Department'] : []), 'Work days', 'Present', 'Half days', 'Days to pay', 'Late', 'Absent', 'No check-out', 'Fixed', 'Holidays', 'Offs', 'Worked off day', 'Hours', 'Visits', 'Km', 'Waiting fixes']} empty={!d.rows.length}>
             {d.rows.map((r) => (
               <tr key={r.user.id} className={cx('cursor-pointer hover:bg-slate-50', person === r.user.id && 'bg-brand-50/60')} onClick={() => setPerson(person === r.user.id ? '' : r.user.id)}>
                 <td className="whitespace-nowrap px-4 py-2.5"><div className="font-medium">{r.user.name}</div><div className="text-xs text-slate-500">{[r.user.code, r.user.role].filter(Boolean).join(' · ')}</div></td>
                 {deps.on && !!deps.list.length && <td className="px-4 py-2.5 text-slate-600">{r.user.department?.name ?? '—'}</td>}
                 <td className="px-4 py-2.5">{n(r.workingDays)}</td>
                 <td className="px-4 py-2.5">{n(r.attended)}</td>
+                <td className="px-4 py-2.5" title={r.shortDays ? `${r.shortDays} too short to count` : undefined}>{n(r.halfDays)}{r.shortDays > 0 && <span className="text-xs text-red-600"> +{r.shortDays}</span>}</td>
+                <td className="px-4 py-2.5 font-medium">{n(r.paidDays)}</td>
                 <td className="px-4 py-2.5">{n(r.late)}</td>
                 <td className="px-4 py-2.5">{n(r.absent, true)}</td>
                 <td className="px-4 py-2.5">{n(r.missedOut)}</td>
@@ -380,20 +382,26 @@ function Settings() {
   const toast = useToast();
   const edit = can('attendance.settings');
   const locs = useQuery({ queryKey: ['work-locations'], queryFn: () => get<WorkLocation[]>('/attendance/locations') });
-  const settings = useQuery({ queryKey: ['attendance-settings'], queryFn: () => get<{ lateAfter: string | null }>('/attendance/settings') });
+  const settings = useQuery({ queryKey: ['attendance-settings'], queryFn: () => get<{ lateAfter: string | null; fullDayHours: number; halfDayHours: number; autoCloseAt: string | null }>('/attendance/settings') });
   const [late, setLate] = useState<string | null>(null);
+  const [policy, setPolicy] = useState<{ fullDayHours: string; halfDayHours: string; autoCloseAt: string } | null>(null);
   const [editing, setEditing] = useState<WorkLocation | 'new' | null>(null);
 
   const saveLate = useMutation({
-    mutationFn: () => patch('/attendance/settings', { lateAfter: (late ?? settings.data?.lateAfter) || null }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['attendance-settings'] }); setLate(null); toast('ok', 'Saved'); },
+    mutationFn: () => {
+      const p = policy ?? pol!;
+      return patch('/attendance/settings', { lateAfter: (late ?? settings.data?.lateAfter) || null, fullDayHours: Number(p.fullDayHours), halfDayHours: Number(p.halfDayHours), autoCloseAt: p.autoCloseAt || null });
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['attendance-settings'] }); setLate(null); setPolicy(null); toast('ok', 'Saved'); },
   });
   const remove = useMutation({
     mutationFn: (l: WorkLocation) => del(`/attendance/locations/${l.id}`),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['work-locations'] }); toast('ok', 'Location removed'); },
   });
 
-  if (!locs.data || !settings.data) return <Spinner />;
+  const pol = settings.data && { fullDayHours: String(settings.data.fullDayHours), halfDayHours: String(settings.data.halfDayHours), autoCloseAt: settings.data.autoCloseAt ?? '' };
+  if (!locs.data || !settings.data || !pol) return <Spinner />;
+  const p = policy ?? pol;
   return (
     <div className="space-y-6">
       <Card className="p-5">
@@ -410,7 +418,8 @@ function Settings() {
               {locs.data.map((l) => (
                 <li key={l.id} className={cx('flex items-center gap-3 py-3', !l.active && 'opacity-60')}>
                   <div className="flex-1">
-                    <div className="font-medium">{l.name} {!l.active && <Badge>off</Badge>}</div>
+                    <div className="font-medium">{l.name} <span className="text-xs font-normal text-slate-500">{LOCATION_KIND[l.kind] ?? l.kind}</span> {!l.active && <Badge>off</Badge>}</div>
+                    {l.address && <div className="text-xs text-slate-600">{l.address}</div>}
                     <div className="text-xs text-slate-500">{l.lat.toFixed(5)}, {l.lng.toFixed(5)} · within {l.radius} m</div>
                   </div>
                   {edit && <>
@@ -428,12 +437,16 @@ function Settings() {
       </Card>
 
       <Card className="p-5">
-        <h2 className="font-semibold">Late mark</h2>
-        <p className="mb-3 text-sm text-slate-500">A day started after this time is marked late. Leave empty to turn off.</p>
-        <div className="flex items-end gap-3">
-          <div className="w-40"><Input type="time" disabled={!edit} value={late ?? settings.data.lateAfter ?? ''} onChange={(e) => setLate(e.target.value)} /></div>
-          {edit && <Button disabled={late === null} loading={saveLate.isPending} onClick={() => saveLate.mutate()}>Save</Button>}
+        <h2 className="font-semibold">Working hours</h2>
+        <p className="mb-3 text-sm text-slate-500">How a day is counted. A day started after the late mark is marked late. Fewer hours than a full day counts as a half day; fewer than a half day counts for nothing.</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-36"><Field label="Late after" hint="Empty = off"><Input type="time" disabled={!edit} value={late ?? settings.data.lateAfter ?? ''} onChange={(e) => setLate(e.target.value)} /></Field></div>
+          <div className="w-32"><Field label="Full day (hours)"><Input type="number" step="0.5" min={1} max={24} disabled={!edit} value={p.fullDayHours} onChange={(e) => setPolicy({ ...p, fullDayHours: e.target.value })} /></Field></div>
+          <div className="w-32"><Field label="Half day (hours)"><Input type="number" step="0.5" min={0.5} max={24} disabled={!edit} value={p.halfDayHours} onChange={(e) => setPolicy({ ...p, halfDayHours: e.target.value })} /></Field></div>
+          <div className="w-40"><Field label="Close open days at" hint="Empty = never"><Input type="time" disabled={!edit} value={p.autoCloseAt} onChange={(e) => setPolicy({ ...p, autoCloseAt: e.target.value })} /></Field></div>
+          {edit && <Button disabled={late === null && policy === null} loading={saveLate.isPending} onClick={() => saveLate.mutate()}>Save</Button>}
         </div>
+        <p className="mt-2 text-xs text-slate-500">A day nobody ended is closed at the close time, with a note, so it shows the hours up to then.</p>
         <ErrorText error={saveLate.error} />
       </Card>
 
@@ -450,12 +463,12 @@ function Settings() {
 function LocationModal({ loc, onClose }: { loc: WorkLocation | null; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [form, setForm] = useState({ name: loc?.name ?? '', lat: loc?.lat ?? null as number | null, lng: loc?.lng ?? null as number | null, radius: loc?.radius ?? 200, active: loc?.active ?? true });
+  const [form, setForm] = useState({ name: loc?.name ?? '', kind: loc?.kind ?? 'office', address: loc?.address ?? '', lat: loc?.lat ?? null as number | null, lng: loc?.lng ?? null as number | null, radius: loc?.radius ?? 200, active: loc?.active ?? true });
   const [locating, setLocating] = useState(false);
   const [gpsErr, setGpsErr] = useState('');
   const save = useMutation({
     mutationFn: () => {
-      const body = { name: form.name, lat: form.lat, lng: form.lng, radius: Number(form.radius), active: form.active };
+      const body = { name: form.name, kind: form.kind, address: form.address.trim() || null, lat: form.lat, lng: form.lng, radius: Number(form.radius), active: form.active };
       return loc ? patch(`/attendance/locations/${loc.id}`, body) : post('/attendance/locations', body);
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['work-locations'] }); toast('ok', 'Location saved'); onClose(); },
@@ -466,6 +479,8 @@ function LocationModal({ loc, onClose }: { loc: WorkLocation | null; onClose: ()
   };
   const pick = useCallback((lat: number, lng: number) => setForm((f) => ({ ...f, lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 })), []);
   const has = form.lat != null && form.lng != null;
+  const [paste, setPaste] = useState('');
+  const pasted = paste.trim() ? parseLatLng(paste) : null;
 
   return (
     <Modal open title={loc ? 'Edit work location' : 'New work location'} onClose={onClose} wide
@@ -473,7 +488,15 @@ function LocationModal({ loc, onClose }: { loc: WorkLocation | null; onClose: ()
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="sm:col-span-2"><Field label="Name"><Input autoFocus value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Head office" /></Field></div>
         <Field label="Radius (metres)"><Input type="number" min={25} max={5000} value={form.radius} onChange={(e) => setForm({ ...form, radius: Number(e.target.value) })} /></Field>
+        <Field label="Type"><Select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>{Object.entries(LOCATION_KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
+        <div className="sm:col-span-2"><Field label="Address"><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></Field></div>
       </div>
+      <Field label="Paste a Google Maps link or “lat, lng”" hint={paste.trim() && !pasted ? 'No position found. Short links (maps.app.goo.gl) hide it: open the link and copy the long address from the browser.' : undefined}>
+        <div className="flex gap-2">
+          <Input value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="https://www.google.com/maps/@10.0159,76.3419,17z" />
+          <Button variant="secondary" disabled={!pasted} onClick={() => { setForm({ ...form, ...pasted! }); setPaste(''); }}>Use</Button>
+        </div>
+      </Field>
       <div className="flex flex-wrap items-end gap-3">
         <div className="w-40"><Field label="Latitude"><Input type="number" step="any" value={form.lat ?? ''} onChange={(e) => setForm({ ...form, lat: e.target.value === '' ? null : Number(e.target.value) })} /></Field></div>
         <div className="w-40"><Field label="Longitude"><Input type="number" step="any" value={form.lng ?? ''} onChange={(e) => setForm({ ...form, lng: e.target.value === '' ? null : Number(e.target.value) })} /></Field></div>

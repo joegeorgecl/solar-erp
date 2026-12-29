@@ -70,6 +70,7 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'claims.approve', label: 'Approve expense claims, advances and payouts', group: 'Payments & claims', module: 'operations' },
   { key: 'claims.pay', label: 'Mark approved claims as paid (accounts)', group: 'Payments & claims', module: 'operations' },
   { key: 'claims.raise_for_others', label: 'Record subcontractor bills and earnings for others', group: 'Payments & claims', module: 'operations' },
+  { key: 'staff.manage', label: 'Keep the field staff directory (helpers, crews who do not log in) and staff grades', group: 'Operations', module: 'operations' },
 
   // Inventory (Phase 7)
   { key: 'inventory.view', label: 'See items, stock, the ledger and inventory reports', group: 'Inventory', module: 'inventory' },
@@ -81,6 +82,12 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'po.approve', label: 'Approve purchase orders above the limit', group: 'Purchase', module: 'inventory' },
   { key: 'po.receive', label: 'Receive goods against purchase orders', group: 'Purchase', module: 'inventory' },
   { key: 'inventory.settings', label: 'Manage warehouses and purchase rules', group: 'Inventory', module: 'inventory' },
+  { key: 'delivery.manage', label: 'Plan delivery routes; manage vehicles and drivers', group: 'Inventory', module: 'inventory' },
+
+  // Documentation: KSEB, MNRE, bank and subsidy paperwork. Anyone can work the paperwork steps given to them.
+  { key: 'docs.view_all', label: 'See every documentation case (otherwise only those you work on)', group: 'Documentation', module: 'documentation' },
+  { key: 'docs.manage', label: 'Assign cases, collect documents for anyone, close escalations, set subsidy on projects', group: 'Documentation', module: 'documentation' },
+  { key: 'docs.settings', label: 'Manage the document catalog and subsidy schemes', group: 'Documentation', module: 'documentation' },
 
   // AMC & service (Phase 8). Anyone can work the tickets given to them.
   { key: 'amc.view', label: 'See AMC contracts, all tickets and complaints', group: 'AMC & service', module: 'amc' },
@@ -113,6 +120,12 @@ export const SERVICE_ROLES: { name: string; description: string; permissions: st
   { name: 'Service Desk', description: 'Takes customer calls and logs complaints', permissions: ['amc.view', 'tickets.raise'] },
 ];
 
+/** Documentation roles; also added by the documentation migration (keep the two in step). */
+export const DOCS_ROLES: { name: string; description: string; permissions: string[] }[] = [
+  { name: 'Documentation Manager', description: 'Runs KSEB, MNRE, bank and subsidy paperwork', permissions: ['users.view', 'docs.view_all', 'docs.manage', 'docs.settings', 'tasks.assign'] },
+  { name: 'Documentation Officer', description: 'Collects documents and files applications', permissions: ['docs.view_all'] },
+];
+
 /** HR roles; also added by the Phase 9 migration (keep the two in step). */
 export const HR_ROLES: { name: string; description: string; permissions: string[] }[] = [
   { name: 'HR Manager', description: 'Keeps employee records, attendance rules and corrections', permissions: ['users.view', 'employees.manage', 'attendance.view_all', 'attendance.approve', 'attendance.settings'] },
@@ -133,4 +146,5 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   ...INVENTORY_ROLES,
   ...SERVICE_ROLES,
   ...HR_ROLES,
+  ...DOCS_ROLES,
 ];

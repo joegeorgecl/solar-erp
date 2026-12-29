@@ -1,4 +1,4 @@
-import { amountInWords, computeTotals, money, type Quote } from '../../lib/quotes';
+import { amountInWords, computeTotals, money, type Quote, proposalFigures, proposalOf } from '../../lib/quotes';
 
 const d = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const qty = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 });
@@ -7,6 +7,13 @@ const qty = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 
 export default function QuoteDocument({ q }: { q: Quote }) {
   const t = computeTotals(q.items, q.discountPct);
   const c = q.company;
+  const ps = proposalOf(c.proposalSettings);
+  const section = (title: string, text: string) => text ? (
+    <section className="mt-6 break-inside-avoid">
+      <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{title}</div>
+      <p className="mt-1 whitespace-pre-line text-slate-700">{text}</p>
+    </section>
+  ) : null;
   return (
     <article className="quote-doc mx-auto max-w-[800px] bg-white p-10 text-[13px] leading-relaxed text-slate-800">
       <header className="flex items-start justify-between gap-6 border-b-2 border-slate-800 pb-5">
@@ -41,6 +48,7 @@ export default function QuoteDocument({ q }: { q: Quote }) {
           <div>{[q.createdBy.phone, q.createdBy.email].filter(Boolean).join(' · ')}</div>
         </div>
       </section>
+      {ps.intro && <p className="mt-5 whitespace-pre-line text-slate-700">{ps.intro}</p>}
 
       {q.title && <h3 className="mt-6 text-base font-semibold text-slate-900">{q.title}</h3>}
 
@@ -88,6 +96,9 @@ export default function QuoteDocument({ q }: { q: Quote }) {
         </table>
       </section>
       <p className="mt-2 text-right text-xs italic text-slate-600">{amountInWords(t.total)}</p>
+      {ps.showFigures && <ProposalFigures q={q} showSubsidy={ps.showSubsidy} />}
+      {section('Warranty', ps.warranty)}
+      {section('Payment details', ps.bank)}
 
       {q.notes && (
         <section className="mt-6 break-inside-avoid">
@@ -116,5 +127,36 @@ function Row({ label, value }: { label: string; value: string }) {
       <td className="py-0.5 text-slate-600">{label}</td>
       <td className="py-0.5 text-right">{value}</td>
     </tr>
+  );
+}
+
+/** Expected generation and what the customer pays after subsidy. Shown only when the quote has these figures. */
+export function ProposalFigures({ q, showSubsidy = true }: { q: Quote; showSubsidy?: boolean }) {
+  const p = proposalFigures(q);
+  if (p.day == null && p.kseb == null && (p.subsidy == null || !showSubsidy)) return null;
+  const n = (v: number) => v.toLocaleString('en-IN');
+  return (
+    <section className="mt-6 grid break-inside-avoid gap-4 sm:grid-cols-2">
+      {p.day != null && (
+        <div className="rounded-lg border border-slate-200 p-3">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Expected generation</div>
+          <div className="mt-2 grid grid-cols-3 gap-2 text-center">
+            {([['A day', p.day], ['A month', p.month], ['A year', p.year]] as const).map(([k, v]) => (
+              <div key={k}><div className="text-lg font-semibold tabular-nums text-slate-900">{n(v ?? 0)}</div><div className="text-xs text-slate-500">units {k.toLowerCase()}</div></div>
+            ))}
+          </div>
+        </div>
+      )}
+      {(p.kseb != null || (showSubsidy && p.subsidy != null)) && (
+        <table className="w-full rounded-lg border border-slate-200 text-sm tabular-nums">
+          <tbody>
+            {p.kseb != null && <Row label="KSEB charges" value={money(p.kseb)} />}
+            <Row label={p.kseb != null ? 'Total with KSEB charges' : 'Total'} value={money(p.before)} />
+            {showSubsidy && p.subsidy != null && <Row label="Expected subsidy" value={'− ' + money(p.subsidy)} />}
+            {showSubsidy && p.after != null && <tr className="border-t border-slate-300 font-semibold text-slate-900"><td className="px-3 pt-2">Your cost after subsidy</td><td className="px-3 pt-2 text-right">{money(p.after)}</td></tr>}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }

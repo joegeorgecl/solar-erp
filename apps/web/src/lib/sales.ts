@@ -72,6 +72,12 @@ export interface Lead {
   source: Ref | null;
   region: Ref | null;
   assignedTo: Ref | null;
+  telecallerId: string | null;
+  telecaller: Ref | null;
+  managerId: string | null;
+  manager: Ref | null;
+  state: string | null;
+  district: string | null;
   createdBy: Ref | null;
   custom: CustomValues;
   capacityKw: number | null;
@@ -121,6 +127,7 @@ export interface Task {
   assignedTo: Ref;
   createdBy: Ref | null;
   lead: { id: string; code: string; name: string } | null;
+  project?: { id: string; code: string; name: string } | null;
 }
 
 export interface LeadDetail extends Lead {

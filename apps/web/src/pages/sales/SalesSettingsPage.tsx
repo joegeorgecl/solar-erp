@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Pencil, Plus, Shuffle, Star, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, CheckList, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, cx, useToast } from '../../components/ui';
 import { del, get, patch, post, put } from '../../lib/api';
+import { proposalOf, type ProposalSettings } from '../../lib/quotes';
 import { useKsebSections } from '../../components/kseb';
 import { FormTemplates } from '../../components/FormDesigner';
 import { STAGE_COLORS, stageColor, useSalesMeta, type CustomFieldDef, type Source, type Stage, type StageKind } from '../../lib/sales';
@@ -325,14 +326,16 @@ function CustomFields() {
 function QuoteSettings() {
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ['quote-settings'], queryFn: () => get<{ quoteTerms: string | null; quoteValidityDays: number }>('/sales/quote-settings') });
-  const [form, setForm] = useState<{ quoteTerms: string; quoteValidityDays: string } | null>(null);
+  const q = useQuery({ queryKey: ['quote-settings'], queryFn: () => get<{ quoteTerms: string | null; quoteValidityDays: number; proposalSettings: Partial<ProposalSettings> }>('/sales/quote-settings') });
+  const [form, setForm] = useState<{ quoteTerms: string; quoteValidityDays: string; proposal: ProposalSettings } | null>(null);
   const save = useMutation({
-    mutationFn: () => patch('/sales/quote-settings', { quoteTerms: form!.quoteTerms, quoteValidityDays: Number(form!.quoteValidityDays) }),
+    mutationFn: () => patch('/sales/quote-settings', { quoteTerms: form!.quoteTerms, quoteValidityDays: Number(form!.quoteValidityDays), proposal: form!.proposal }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['quote-settings'] }); toast('ok', 'Quote settings saved'); },
   });
   if (!q.data) return <Spinner />;
-  const f = form ?? { quoteTerms: q.data.quoteTerms ?? '', quoteValidityDays: String(q.data.quoteValidityDays) };
+  const f = form ?? { quoteTerms: q.data.quoteTerms ?? '', quoteValidityDays: String(q.data.quoteValidityDays), proposal: proposalOf(q.data.proposalSettings) };
+  const setP = (patchP: Partial<ProposalSettings>) => setForm({ ...f, proposal: { ...f.proposal, ...patchP } });
+  const area = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100';
   return (
     <Card className="space-y-4 p-5">
       <div className="w-48">
@@ -343,7 +346,20 @@ function QuoteSettings() {
           placeholder={'1. 50% advance with order, balance before installation.\n2. Prices include installation.\n3. Warranty as per manufacturer.'}
           className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
       </Field>
-      <p className="text-sm text-slate-500">Discount limits are set per role, under Settings → Roles. Quote numbers are set under Settings → Document numbering.</p>
+      <div className="border-t border-slate-100 pt-4">
+        <h3 className="text-sm font-semibold">Proposal layout</h3>
+        <p className="mb-3 text-sm text-slate-500">What the printed quote shows besides the price list.</p>
+        <div className="space-y-4">
+          <Field label="Cover note" hint="Printed under the customer's details, above the items.">
+            <textarea rows={3} value={f.proposal.intro} onChange={(e) => setP({ intro: e.target.value })} placeholder="Thank you for considering us for your rooftop solar system. Here is our proposal…" className={area} />
+          </Field>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-brand-600" checked={f.proposal.showFigures} onChange={(e) => setP({ showFigures: e.target.checked })} /> Show expected generation and KSEB charges (when the quote has them)</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-brand-600" checked={f.proposal.showSubsidy} disabled={!f.proposal.showFigures} onChange={(e) => setP({ showSubsidy: e.target.checked })} /> Show expected subsidy and the cost after subsidy</label>
+          <Field label="Warranty"><textarea rows={3} value={f.proposal.warranty} onChange={(e) => setP({ warranty: e.target.value })} placeholder={'Panels: 25 years performance, 12 years product\nInverter: 5 years\nWorkmanship: 5 years'} className={area} /></Field>
+          <Field label="Payment details"><textarea rows={3} value={f.proposal.bank} onChange={(e) => setP({ bank: e.target.value })} placeholder={'Bank, account name, account number, IFSC, UPI ID'} className={area} /></Field>
+        </div>
+      </div>
+      <p className="text-sm text-slate-500">Discount limits are set per role, under Settings → Roles. Quote numbers are set under Settings → Document numbering. Price lists are under Sales → Price book.</p>
       <ErrorText error={save.error} />
       <div className="flex justify-end"><Button disabled={!form} loading={save.isPending} onClick={() => save.mutate()}>Save</Button></div>
     </Card>

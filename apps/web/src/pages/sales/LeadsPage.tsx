@@ -8,7 +8,7 @@ import { useCan } from '../../lib/auth';
 import { INTENT_STYLE, followUpLabel, stageColor, telLink, useSalesMeta, waLink, type Lead, type LeadList, type Stage } from '../../lib/sales';
 import LeadForm from './LeadForm';
 
-const FILTER_KEYS = ['q', 'stageId', 'sourceId', 'intent', 'assignedToId', 'due', 'status', 'regionId', 'sort'] as const;
+const FILTER_KEYS = ['q', 'stageId', 'sourceId', 'intent', 'assignedToId', 'telecallerId', 'due', 'status', 'regionId', 'sort'] as const;
 
 export default function LeadsPage() {
   const [params, setParams] = useSearchParams();
@@ -38,8 +38,9 @@ export default function LeadsPage() {
     setSelected([]);
   };
 
+  const [bulkRole, setBulkRole] = useState<'executive' | 'telecaller' | 'manager'>('executive');
   const bulk = useMutation({
-    mutationFn: (assignedToId: string | null) => post<{ updated: number }>('/sales/leads/bulk-assign', { leadIds: selected, assignedToId }),
+    mutationFn: (assignedToId: string | null) => post<{ updated: number }>('/sales/leads/bulk-assign', { leadIds: selected, assignedToId, role: bulkRole }),
     onSuccess: (r) => { toast('ok', `${r.updated} lead${r.updated === 1 ? '' : 's'} reassigned`); setSelected([]); qc.invalidateQueries({ queryKey: ['leads'] }); },
     onError: (e) => toast('err', (e as Error).message),
   });
@@ -96,7 +97,8 @@ export default function LeadsPage() {
         </form>
         <FilterSelect value={params.get('sourceId')} onChange={(v) => setFilter('sourceId', v)} label="All sources" options={meta.sources.map((s) => [s.id, s.name])} />
         <FilterSelect value={params.get('intent')} onChange={(v) => setFilter('intent', v)} label="Any intent" options={[['HOT', 'Hot'], ['WARM', 'Warm'], ['COLD', 'Cold']]} />
-        <FilterSelect value={params.get('assignedToId')} onChange={(v) => setFilter('assignedToId', v)} label="Anyone" options={[['none', 'Unassigned'], ...meta.users.map((u) => [u.id, u.name] as [string, string])]} />
+        <FilterSelect value={params.get('assignedToId')} onChange={(v) => setFilter('assignedToId', v)} label="Any sales executive" options={[['none', 'Unassigned'], ...meta.users.map((u) => [u.id, u.name] as [string, string])]} />
+        <FilterSelect value={params.get('telecallerId')} onChange={(v) => setFilter('telecallerId', v)} label="Any telecaller" options={[['none', 'No telecaller'], ...meta.users.map((u) => [u.id, u.name] as [string, string])]} />
         {meta.regions.length > 0 && <FilterSelect value={params.get('regionId')} onChange={(v) => setFilter('regionId', v)} label="All regions" options={meta.regions.map((r) => [r.id, r.name])} />}
         <FilterSelect value={params.get('status')} onChange={(v) => setFilter('status', v)} label="Open, won & lost" options={[['open', 'Open only'], ['won', 'Won'], ['lost', 'Lost']]} />
         {view === 'table' && (
@@ -114,7 +116,15 @@ export default function LeadsPage() {
       {selected.length > 0 && can('leads.assign') && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-2 text-sm">
           <b>{selected.length} selected</b>
-          <span>Assign to</span>
+          <span>Set</span>
+          <div className="w-40">
+            <Select value={bulkRole} onChange={(e) => setBulkRole(e.target.value as typeof bulkRole)}>
+              <option value="executive">Sales executive</option>
+              <option value="telecaller">Telecaller</option>
+              <option value="manager">Manager</option>
+            </Select>
+          </div>
+          <span>to</span>
           <div className="w-56">
             <Select defaultValue="" onChange={(e) => e.target.value && bulk.mutate(e.target.value === 'none' ? null : e.target.value)} disabled={bulk.isPending}>
               <option value="" disabled>Pick a person…</option>
@@ -158,7 +168,7 @@ function LeadTable({ leads, selectable, selected, setSelected, onOpen }: { leads
                 <input type="checkbox" aria-label="Select all" className="accent-brand-600" checked={all} onChange={() => setSelected(all ? [] : leads.map((l) => l.id))} />
               </th>
             )}
-            {['Lead', 'Phone', 'Stage', 'Intent', 'Source', 'Assigned to', 'Next follow-up', 'Latest remark', 'Created'].map((h) => <th key={h} className="whitespace-nowrap px-4 py-3 font-medium">{h}</th>)}
+            {['Lead', 'Phone', 'Stage', 'Intent', 'Source', 'Sales executive', 'Telecaller', 'Next follow-up', 'Latest remark', 'Created'].map((h) => <th key={h} className="whitespace-nowrap px-4 py-3 font-medium">{h}</th>)}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -186,6 +196,7 @@ function LeadTable({ leads, selectable, selected, setSelected, onOpen }: { leads
                 <td className="px-4 py-3"><IntentBadge intent={l.intent} /></td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-600">{l.source?.name ?? '—'}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-600">{l.assignedTo?.name ?? <span className="text-slate-400">Unassigned</span>}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-slate-600">{l.telecaller?.name ?? <span className="text-slate-400">—</span>}</td>
                 <td className="whitespace-nowrap px-4 py-3">{fu ? <Badge color={fu.tone}>{fu.text}</Badge> : <span className="text-slate-400">—</span>}</td>
                 <td className="max-w-64 truncate px-4 py-3 text-slate-600" title={l.latestRemark ?? ''}>{l.latestRemark ?? '—'}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-slate-500">{new Date(l.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}</td>

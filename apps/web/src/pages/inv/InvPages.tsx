@@ -139,12 +139,13 @@ interface Return { id: string; qty: number; source: string; reason: string | nul
 /** Stock that is not simply on a shelf: returns to check, damaged stock, on the road, left at sites. */
 export function StockAwayPage() {
   const can = useCan();
-  const [tab, setTab] = useState<'check' | 'damaged' | 'road' | 'sites' | 'checked'>('check');
-  const [modal, setModal] = useState<{ kind: 'check'; r: Return } | { kind: 'scrap'; d: Away['damaged'][number] } | 'log' | null>(null);
+  const [tab, setTab] = useState<'check' | 'damaged' | 'road' | 'sites' | 'checked' | 'short'>('check');
+  const [modal, setModal] = useState<{ kind: 'check'; r: Return } | { kind: 'scrap'; d: Away['damaged'][number] } | { kind: 'short'; s: Shortage } | 'log' | null>(null);
+  const { data: shortages } = useQuery({ queryKey: ['inv-shortages'], queryFn: () => get<Shortage[]>('/inv/shortages') });
   const { data, isLoading } = useQuery({ queryKey: ['inv-away'], queryFn: () => get<Away>('/inv/away') });
   const { data: returns } = useQuery({ queryKey: ['inv-returns', tab], queryFn: () => get<Return[]>(`/inv/returns${tab === 'checked' ? '?status=checked' : ''}`), enabled: tab === 'check' || tab === 'checked' });
   if (isLoading || !data) return <Spinner />;
-  const tabs: [typeof tab, string, number?][] = [['check', 'Returns to check', data.toCheck], ['damaged', 'Damaged', data.damaged.length], ['road', 'On the road', data.onRoad.length], ['sites', 'Left at sites', data.atSites.length], ['checked', 'Checked returns']];
+  const tabs: [typeof tab, string, number?][] = [['check', 'Returns to check', data.toCheck], ['damaged', 'Damaged', data.damaged.length], ['road', 'On the road', data.onRoad.length], ['sites', 'Left at sites', data.atSites.length], ['short', 'Shortages to settle', shortages?.length], ['checked', 'Checked returns']];
   const val = (n: number, c: number) => rupees(n * c);
   return (
     <div className="mx-auto max-w-6xl">
@@ -153,7 +154,7 @@ export function StockAwayPage() {
       <div className="mb-4 flex flex-wrap gap-1 border-b border-slate-200">
         {tabs.map(([k, l, n]) => (
           <button key={k} onClick={() => setTab(k)} className={cx('-mb-px border-b-2 px-3 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>
-            {l}{!!n && <span className={cx('ml-1.5 rounded-full px-1.5 text-xs', k === 'check' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600')}>{n}</span>}
+            {l}{!!n && <span className={cx('ml-1.5 rounded-full px-1.5 text-xs', k === 'check' || k === 'short' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600')}>{n}</span>}
           </button>
         ))}
       </div>
@@ -217,6 +218,21 @@ export function StockAwayPage() {
           ))}
         </Table>
       )}
+      {tab === 'short' && (
+        <Table head={['Dispatch', 'Project', 'Item', 'Short', 'What happened', '']} empty={!shortages?.length}>
+          {shortages?.map((x) => (
+            <tr key={x.id}>
+              <td className="px-4 py-3"><span className="font-medium">{x.dispatch.number}</span><div className="text-xs text-slate-500">{x.dispatch.route ? `Route ${x.dispatch.route.number} · ` : ''}{shortDate(x.dispatch.deliveredAt)}</div></td>
+              <td className="px-4 py-3"><Link to={`/ops/projects/${x.dispatch.project.id}?tab=materials`} className="hover:text-brand-700">{x.dispatch.project.code} · {x.dispatch.project.name}</Link></td>
+              <td className="px-4 py-3">{x.item.name}</td>
+              <td className="px-4 py-3 tabular-nums">{qty(x.shortQty)} {x.item.unit}</td>
+              <td className="px-4 py-3 text-xs">{x.dispatch.dropResult === 'failed' ? <Badge color="red">Not delivered</Badge> : <Badge color="amber">Short</Badge>} {x.dispatch.dropNote}</td>
+              <td className="px-4 py-3 text-right">{can('dispatch.manage') && <Button variant="secondary" onClick={() => setModal({ kind: 'short', s: x })}>Settle</Button>}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {modal && modal !== 'log' && modal.kind === 'short' && <ShortModal s={modal.s} onClose={() => setModal(null)} />}
       {modal && modal !== 'log' && modal.kind === 'check' && <CheckModal r={modal.r} onClose={() => setModal(null)} />}
       {modal && modal !== 'log' && modal.kind === 'scrap' && <ScrapModal d={modal.d} onClose={() => setModal(null)} />}
       {modal === 'log' && <LogReturnModal onClose={() => setModal(null)} />}
@@ -224,9 +240,33 @@ export function StockAwayPage() {
   );
 }
 
+interface Shortage {
+  id: string; qty: number; shortQty: number; item: { name: string; unit: string; sku: string };
+  dispatch: { id: string; number: string; deliveredAt: string | null; dropResult: string | null; dropNote: string | null; route: { number: string } | null; project: { id: string; code: string; name: string; city: string | null } };
+}
+
+function ShortModal({ s, onClose }: { s: Shortage; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useAwayRefresh();
+  const [outcome, setOutcome] = useState<'returned' | 'resent' | 'lost'>('returned');
+  const [note, setNote] = useState('');
+  const save = useMutation({ mutationFn: () => post(`/inv/dispatch-lines/${s.id}/short`, { outcome, note }), onSuccess: () => { refresh(); toast('ok', 'Settled'); onClose(); } });
+  const hint = { returned: 'It comes back into "Returns to check" at the warehouse it left from.', resent: 'It reached the site on a later trip. Nothing changes in stock.', lost: 'Written off. The project still needs it, so it shows as not sent and can be dispatched again.' }[outcome];
+  return (
+    <Modal open title={`Settle: ${qty(s.shortQty)} ${s.item.unit} ${s.item.name}`} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant={outcome === 'lost' ? 'danger' : 'primary'} loading={save.isPending} disabled={note.trim().length < 3} onClick={() => save.mutate()}>Save</Button></>}>
+      <p className="text-sm text-slate-500">{s.dispatch.number} to {s.dispatch.project.code} {s.dispatch.project.name}{s.dispatch.dropNote ? ` · ${s.dispatch.dropNote}` : ''}</p>
+      <Field label="What became of it"><Select value={outcome} onChange={(e) => setOutcome(e.target.value as typeof outcome)}><option value="returned">Brought back to the warehouse</option><option value="resent">Sent again, reached the site</option><option value="lost">Lost on the way</option></Select></Field>
+      <p className="text-sm text-slate-600">{hint}</p>
+      <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Came back on the same truck" /></Field>
+      <ErrorText error={save.error} />
+    </Modal>
+  );
+}
+
 function useAwayRefresh() {
   const qc = useQueryClient();
-  return () => ['inv-away', 'inv-returns', 'inv-items', 'inv-item', 'inv-ledger', 'inv-dashboard', 'inv-cost'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+  return () => ['inv-shortages', 'inv-away', 'inv-returns', 'inv-items', 'inv-item', 'inv-ledger', 'inv-dashboard', 'inv-cost'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
 }
 
 function CheckModal({ r, onClose }: { r: Return; onClose: () => void }) {

@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { Quote } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { plain } from '../common/decimal';
 import { ownsKey } from '../common/files.controller';
@@ -16,7 +16,19 @@ class DocDto {
   @IsString() @MaxLength(200) key: string;
 }
 
+const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
+
+/** The KSEB checklist asked at order closure; it goes onto the project. */
+class ClosureInfoDto {
+  @IsOptional() @nullable() @Matches(/^[0-9+ -]{10,15}$/, { message: 'KSEB phone looks wrong' }) ksebPhone?: string | null;
+  @IsOptional() @nullable() @Matches(/^\d{12}$/, { message: 'Aadhaar number is 12 digits' }) aadhaarNumber?: string | null;
+  @IsOptional() @nullable() @IsBoolean() ownershipChange?: boolean | null;
+  @IsOptional() @nullable() @IsBoolean() nameChange?: boolean | null;
+  @IsOptional() @nullable() @IsBoolean() loadChange?: boolean | null;
+}
+
 class CloseOrderDto {
+  @IsOptional() @ValidateNested() @Type(() => ClosureInfoDto) closure?: ClosureInfoDto;
   @IsOptional() @IsUUID() quoteId?: string;
   @IsArray() @ArrayMaxSize(20) @ValidateNested({ each: true }) @Type(() => DocDto) documents: DocDto[];
   @IsOptional() @IsString() @MaxLength(2000) note?: string;
@@ -64,6 +76,7 @@ export async function handOver(tx: Tx, companyId: string, actorId: string, leadI
   if (!company.plan.modules.includes('operations')) return;
   if (await tx.project.findUnique({ where: { leadId } })) return;
   const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId } });
+  const closure = (lead.closureInfo ?? {}) as ClosureInfoDto;
   const items = { items: { include: { product: { select: { systemType: true } } } } } as const;
   const quote = quoteId
     ? await tx.quote.findUnique({ where: { id: quoteId }, include: items })
@@ -72,9 +85,10 @@ export async function handOver(tx: Tx, companyId: string, actorId: string, leadI
   try {
     const p = await createProject(tx, { companyId, actorId, tz: company.timezone }, {
       leadId, quoteId: quote?.id ?? null, name: lead.name, phone: lead.phone, email: lead.email, address: lead.address, city: lead.city, pincode: lead.pincode, regionId: lead.regionId,
-      siteLat: lead.siteLat, siteLng: lead.siteLng, segment: lead.segment, capacityKw: quote?.capacityKw?.toNumber() ?? lead.wonKw?.toNumber() ?? null,
+      siteLat: lead.siteLat, siteLng: lead.siteLng, state: lead.state, district: lead.district, roofType: lead.roofType, consumerNumber: lead.consumerNumber, segment: lead.segment, capacityKw: quote?.capacityKw?.toNumber() ?? lead.wonKw?.toNumber() ?? null,
       systemType: quote?.items.find((i) => i.product?.systemType)?.product?.systemType ?? null,
       value: quote?.total.toNumber() ?? lead.estimatedValue ?? 0,
+      closure,
     });
     await notify(tx, companyId, actorId, managers, { kind: 'project_new', title: `Order won: project ${p.code} created`, body: `${lead.name}${lead.city ? `, ${lead.city}` : ''}. Give it a project manager.`, link: `/ops/projects/${p.id}` });
   } catch (e) {
@@ -156,6 +170,18 @@ export class OrdersController {
       }
       const value = quote ? quote.total.toNumber() : lead.estimatedValue ?? 0;
       const docs = onFile.map((d) => ({ name: d.name, key: d.key }));
+      if (dto.closure) {
+        const c = dto.closure;
+        await tx.lead.update({
+          where: { id },
+          data: {
+            closureInfo: {
+              ksebPhone: c.ksebPhone?.trim() || null, aadhaarNumber: c.aadhaarNumber || null,
+              ownershipChange: c.ownershipChange ?? null, nameChange: c.nameChange ?? null, loadChange: c.loadChange ?? null,
+            },
+          },
+        });
+      }
 
       if (!company.closureApproval) {
         await winLead(tx, auth.companyId, auth.id, id, quote);

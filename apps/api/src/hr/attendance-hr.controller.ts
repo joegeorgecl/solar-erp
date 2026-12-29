@@ -7,7 +7,7 @@ import { routeKm } from '../common/geo';
 import { notify, usersWithPermission } from '../common/notify';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { teamUserIds } from '../sales/scope';
-import { addDaysKey, asDate, daysBetween, hhmmOf, isLate, KIND_LABEL, keyOf, localTime, minutesOf, payPeriod, TIME, weekday } from './hr';
+import { addDaysKey, asDate, autoCloseDays, dayPart, daysBetween, hhmmOf, isLate, KIND_LABEL, keyOf, localTime, minutesOf, payPeriod, TIME, weekday } from './hr';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 const KINDS = ['MISSED_DAY', 'FIELD_DUTY', 'MISSED_OUT', 'WRONG_TIMES'] as const;
@@ -142,6 +142,8 @@ export class AttendanceHrController {
     if (date > today) throw new BadRequestException('Pick today or an earlier day');
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const c = await this.company(auth);
+      await autoCloseDays(tx, auth.timezone, c.autoCloseAt);
+      const full = Number(c.fullDayHours), half = Number(c.halfDayHours);
       const userWhere = await this.userWhere(tx, auth, q.departmentId);
       const start = dayStart(auth.timezone, date);
       const end = dayStart(auth.timezone, addDaysKey(date, 1));
@@ -170,6 +172,7 @@ export class AttendanceHrController {
             inAt: d?.inAt ?? null,
             outAt: d?.outAt ?? null,
             minutes: d?.outAt ? Math.round((+d.outAt - +d.inAt) / 60_000) : null,
+            part: dayPart(d?.outAt ? Math.round((+d.outAt - +d.inAt) / 60_000) : null, full, half),
             via: d ? (d.fieldDuty ? 'Field duty' : d.location?.name ?? (d.inLat != null ? 'Field' : '—')) : null,
             regularized: d?.regularized ?? false,
             km: d?.routeKm ?? null,
@@ -180,11 +183,13 @@ export class AttendanceHrController {
         });
       const count = (s: string) => rows.filter((r) => r.status === s).length;
       return {
-        date, today, holiday: holiday?.name ?? null, weeklyOff: off,
+        date, today, holiday: holiday?.name ?? null, weeklyOff: off, policy: { fullDayHours: full, halfDayHours: half },
         counts: {
           all: rows.length,
           present: rows.filter((r) => ['PRESENT', 'WORKING', 'MISSED_OUT'].includes(r.status)).length,
           late: rows.filter((r) => r.late).length,
+          halfDay: rows.filter((r) => r.part === 'half').length,
+          short: rows.filter((r) => r.part === 'short').length,
           working: count('WORKING'),
           notIn: count('NOT_IN') + count('ABSENT'),
         },
@@ -202,6 +207,8 @@ export class AttendanceHrController {
     this.checkPlan(auth);
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const c = await this.company(auth);
+      await autoCloseDays(tx, auth.timezone, c.autoCloseAt);
+      const full = Number(c.fullDayHours), half = Number(c.halfDayHours);
       const today = dayKey(auth.timezone, new Date());
       let { from, to } = payPeriod(c.payPeriodStart, today, Number(q.offset ?? 0));
       if (q.from || q.to) {
@@ -242,11 +249,17 @@ export class AttendanceHrController {
           else if (!isHol && !isOff && k < today) absent++; // today isn't an absence until it's over
         }
         const closed = mine.filter((d) => d.outAt);
+        const parts = closed.map((d) => dayPart(Math.round((+d.outAt! - +d.inAt) / 60_000), full, half));
+        const halfDays = parts.filter((p) => p === 'half').length, shortDays = parts.filter((p) => p === 'short').length;
         return {
           user: this.person(u),
           workingDays,
           attended: mine.length,
           late: mine.filter((d) => d.late).length,
+          halfDays,
+          shortDays,
+          // Days worked for pay: full days, half days at half, and days left open (until corrected); short days count for nothing.
+          paidDays: parts.filter((p) => p === 'full').length + halfDays / 2 + mine.filter((d) => !d.outAt && keyOf(d.date) < today).length,
           absent,
           missedOut: mine.filter((d) => !d.outAt && keyOf(d.date) < today).length,
           regularized: mine.filter((d) => d.regularized).length,
@@ -259,7 +272,7 @@ export class AttendanceHrController {
           pendingCorrections: pending.find((p) => p.userId === u.id)?._count ?? 0,
         };
       });
-      return { from, to, today, payPeriodStart: c.payPeriodStart, isPayPeriod: !q.from, offset: Number(q.offset ?? 0), rows };
+      return { from, to, today, payPeriodStart: c.payPeriodStart, isPayPeriod: !q.from, offset: Number(q.offset ?? 0), policy: { fullDayHours: full, halfDayHours: half }, rows };
     });
   }
 
@@ -439,7 +452,7 @@ export class AttendanceHrController {
   }
 
   private company(auth: AuthContext) {
-    return this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { weeklyOffs: true, payPeriodStart: true, lateAfter: true } });
+    return this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { weeklyOffs: true, payPeriodStart: true, lateAfter: true, fullDayHours: true, halfDayHours: true, autoCloseAt: true } });
   }
 
   /** null = everyone (view_all); otherwise the people in my teams and reporting to me. */

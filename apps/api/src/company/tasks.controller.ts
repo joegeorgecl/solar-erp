@@ -6,6 +6,7 @@ import { todayRange } from '../common/dates';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { notify } from '../common/notify';
 import { leadScope } from '../sales/scope';
+import { projectScope } from '../ops/workflow';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 
@@ -15,6 +16,7 @@ class TaskDto {
   @IsOptional() @nullable() @IsDateString() dueAt?: string | null;
   @IsOptional() @IsUUID() assignedToId?: string;
   @IsOptional() @nullable() @IsUUID() leadId?: string | null;
+  @IsOptional() @nullable() @IsUUID() projectId?: string | null;
 }
 
 class UpdateTaskDto {
@@ -23,17 +25,20 @@ class UpdateTaskDto {
   @IsOptional() @nullable() @IsDateString() dueAt?: string | null;
   @IsOptional() @IsUUID() assignedToId?: string;
   @IsOptional() @IsIn(['OPEN', 'DONE']) status?: 'OPEN' | 'DONE';
+  @IsOptional() @nullable() @IsUUID() projectId?: string | null;
 }
 
 class TaskQuery {
   @IsOptional() @IsIn(['mine', 'created']) view?: string;
   @IsOptional() @IsIn(['today', 'upcoming', 'overdue', 'done', 'open']) due?: string;
+  @IsOptional() @IsUUID() projectId?: string; // every task on one project, whoever it is for
 }
 
 const include = {
   assignedTo: { select: { id: true, name: true } },
   createdBy: { select: { id: true, name: true } },
   lead: { select: { id: true, code: true, name: true } },
+  project: { select: { id: true, code: true, name: true } },
 } satisfies Prisma.TaskInclude;
 
 /** Simple to-do list for everyone: tasks given to me, and tasks I gave to others. */
@@ -45,7 +50,8 @@ export class TasksController {
   list(@Auth() auth: AuthContext, @Query() q: TaskQuery) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const { start, end } = todayRange(auth.timezone);
-      const who: Prisma.TaskWhereInput = q.view === 'created' ? { createdById: auth.id } : { assignedToId: auth.id };
+      if (q.projectId) await this.checkProject(tx, auth, q.projectId);
+      const who: Prisma.TaskWhereInput = q.projectId ? { projectId: q.projectId } : q.view === 'created' ? { createdById: auth.id } : { assignedToId: auth.id };
       const due: Prisma.TaskWhereInput =
         q.due === 'today' ? { status: 'OPEN', dueAt: { gte: start, lt: end } }
         : q.due === 'upcoming' ? { status: 'OPEN', OR: [{ dueAt: { gte: end } }, { dueAt: null }] }
@@ -70,11 +76,12 @@ export class TasksController {
       const assignedToId = dto.assignedToId ?? auth.id;
       await this.checkAssignee(tx, auth, assignedToId);
       if (dto.leadId) await this.checkLead(tx, auth, dto.leadId);
+      if (dto.projectId) await this.checkProject(tx, auth, dto.projectId);
       const task = await tx.task.create({
-        data: { companyId: auth.companyId, title: dto.title.trim(), description: dto.description || null, dueAt: dto.dueAt ? new Date(dto.dueAt) : null, assignedToId, createdById: auth.id, leadId: dto.leadId ?? null },
+        data: { companyId: auth.companyId, title: dto.title.trim(), description: dto.description || null, dueAt: dto.dueAt ? new Date(dto.dueAt) : null, assignedToId, createdById: auth.id, leadId: dto.leadId ?? null, projectId: dto.projectId ?? null },
         include,
       });
-      await notify(tx, auth.companyId, auth.id, [assignedToId], { kind: 'task_assigned', title: `New task: ${task.title}`, body: `From ${auth.name}`, link: '/tasks' });
+      await notify(tx, auth.companyId, auth.id, [assignedToId], { kind: 'task_assigned', title: `New task: ${task.title}`, body: `From ${auth.name}${task.project ? ` · ${task.project.code} ${task.project.name}` : ''}`, link: '/tasks' });
       return task;
     });
   }
@@ -85,6 +92,7 @@ export class TasksController {
       const t = await tx.task.findUnique({ where: { id } });
       if (!t || (t.assignedToId !== auth.id && t.createdById !== auth.id)) throw new NotFoundException('Task not found');
       if (dto.assignedToId && dto.assignedToId !== t.assignedToId) await this.checkAssignee(tx, auth, dto.assignedToId);
+      if (dto.projectId && dto.projectId !== t.projectId) await this.checkProject(tx, auth, dto.projectId);
       return tx.task.update({
         where: { id },
         data: {
@@ -93,6 +101,7 @@ export class TasksController {
           dueAt: dto.dueAt === undefined ? undefined : dto.dueAt ? new Date(dto.dueAt) : null,
           assignedToId: dto.assignedToId,
           status: dto.status,
+          projectId: dto.projectId,
           completedAt: dto.status === 'DONE' ? new Date() : dto.status === 'OPEN' ? null : undefined,
         },
         include,
@@ -115,6 +124,12 @@ export class TasksController {
     if (!auth.permissions.has('tasks.assign')) throw new ForbiddenException('You can only create tasks for yourself');
     const u = await tx.user.findUnique({ where: { id: userId }, select: { status: true } });
     if (!u || u.status !== 'ACTIVE') throw new BadRequestException('Pick an active user');
+  }
+
+  private async checkProject(tx: Tx, auth: AuthContext, projectId: string) {
+    if (!auth.modules.includes('operations')) throw new ForbiddenException('Operations is not on your plan');
+    const ok = await tx.project.count({ where: { AND: [projectScope(auth), { id: projectId }] } });
+    if (!ok) throw new BadRequestException('Unknown project');
   }
 
   private async checkLead(tx: Tx, auth: AuthContext, leadId: string) {

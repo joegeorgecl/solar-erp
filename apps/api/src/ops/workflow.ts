@@ -1,11 +1,12 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { Prisma, ProjectStep } from '@prisma/client';
+import { Prisma, Project, ProjectStep } from '@prisma/client';
 import { AuthContext } from '../common/auth';
 import { dayKey } from '../common/dates';
 import { notify, usersWithPermission } from '../common/notify';
 import { nextCode } from '../common/numbering';
 import { Tx } from '../prisma/prisma.service';
 import { OPEN_TICKET, startPlannedAmcs, ticketEvent } from '../amc/amc';
+import { assertRequiredForms } from '../forms/forms';
 
 export const TRACKS = ['work', 'docs'] as const;
 export type Track = (typeof TRACKS)[number];
@@ -20,6 +21,7 @@ export interface TemplateStep {
   dependsOn: string[]; // keys of steps that must be done first (either track)
   paymentKey?: string | null; // done by itself once the payment plan is paid up to this stage
   trigger?: Trigger | null; // done by itself on an inventory event
+  docTypeIds?: string[]; // documents this step collects (document catalog)
 }
 
 /** Inventory events that can tick a step (used when the company has the inventory module). */
@@ -107,7 +109,7 @@ export function checkTemplate(steps: TemplateStep[], plan: PaymentStage[]) {
     const stuck = steps.filter((s) => !done.has(s.key)).map((s) => s.name);
     throw new BadRequestException(`These steps wait on each other in a loop: ${stuck.join(', ')}`);
   }
-  return { steps: steps.map((s) => ({ ...s, name: s.name.trim(), dependsOn: [...new Set(s.dependsOn)] })), plan: plan.map((p) => ({ ...p, label: p.label.trim() })) };
+  return { steps: steps.map((s) => ({ ...s, name: s.name.trim(), dependsOn: [...new Set(s.dependsOn)], docTypeIds: [...new Set(s.docTypeIds ?? [])] })), plan: plan.map((p) => ({ ...p, label: p.label.trim() })) };
 }
 
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
@@ -150,6 +152,12 @@ export interface NewProject {
   managerId?: string | null;
   startDate?: string | null; // YYYY-MM-DD; today when missing
   notes?: string | null;
+  // Site and KSEB details carried over from the lead
+  state?: string | null;
+  district?: string | null;
+  roofType?: string | null;
+  consumerNumber?: string | null;
+  closure?: { ksebPhone?: string | null; aadhaarNumber?: string | null; ownershipChange?: boolean | null; nameChange?: boolean | null; loadChange?: boolean | null };
 }
 
 /** Creates a project and its steps from a template, within the plan's project limit. */
@@ -187,6 +195,9 @@ export async function createProject(tx: Tx, ctx: { companyId: string; actorId: s
       segment: input.segment || null, systemType: input.systemType || null, capacityKw: input.capacityKw ?? null, value: input.value,
       financing: input.financing ?? 'cash', loanBank: input.financing === 'loan' ? input.loanBank || null : null,
       managerId: input.managerId ?? null, startDate: start, targetDate: addDays(start, Math.max(0, ...steps.map((s) => s.days))),
+      state: input.state || null, district: input.district || null, roofType: input.roofType || null, consumerNumber: input.consumerNumber || null,
+      ksebPhone: input.closure?.ksebPhone ?? null, aadhaarNumber: input.closure?.aadhaarNumber ?? null,
+      ownershipChange: input.closure?.ownershipChange ?? null, nameChange: input.closure?.nameChange ?? null, loadChange: input.closure?.loadChange ?? null,
       notes: input.notes || null, paymentPlan: template.paymentPlan as Prisma.InputJsonValue, documents: template.documents, createdById: ctx.actorId,
       warehouseId: (await tx.warehouse.findFirst({ where: { isDefault: true, active: true }, select: { id: true } }))?.id ?? null,
     },
@@ -197,6 +208,7 @@ export async function createProject(tx: Tx, ctx: { companyId: string; actorId: s
       paymentKey: s.paymentKey ?? null, trigger: s.trigger ?? null, ownerId: ownerFor(s.roleId), dueDate: addDays(start, s.days),
     })),
   });
+  await addDocChecklist(tx, ctx.companyId, project.id, steps);
   await event(tx, ctx.companyId, project.id, ctx.actorId, `Project created from the "${template.name}" workflow`);
   const owners = await tx.projectStep.findMany({ where: { projectId: project.id, ownerId: { not: null } }, select: { ownerId: true } });
   const tellIds = [...new Set([input.managerId, ...owners.map((o) => o.ownerId)].filter((x): x is string => !!x))];
@@ -332,4 +344,55 @@ export async function syncTriggers(tx: Tx, companyId: string, projectId: string,
     }
   }
   await settleStatus(tx, companyId, projectId, actorId);
+}
+
+/**
+ * The documents each step collects, from the template's checklist. Steps that already have items are left alone,
+ * so this also fills in projects made before the checklist existed.
+ */
+export async function addDocChecklist(tx: Tx, companyId: string, projectId: string, steps: Pick<TemplateStep, 'key' | 'docTypeIds'>[]) {
+  const wanted = steps.filter((s) => s.docTypeIds?.length);
+  if (!wanted.length) return 0;
+  const [rows, types, have] = await Promise.all([
+    tx.projectStep.findMany({ where: { projectId, key: { in: wanted.map((s) => s.key) } }, select: { id: true, key: true } }),
+    tx.docType.findMany({ where: { id: { in: wanted.flatMap((s) => s.docTypeIds!) }, retired: false }, select: { id: true, name: true } }),
+    tx.projectDocItem.findMany({ where: { projectId }, select: { stepId: true, docTypeId: true } }),
+  ]);
+  const data = wanted.flatMap((s) => {
+    const step = rows.find((r) => r.key === s.key);
+    if (!step) return [];
+    return s.docTypeIds!.map((id) => types.find((t) => t.id === id)).filter((t): t is { id: string; name: string } => !!t)
+      .filter((t) => !have.some((h) => h.stepId === step.id && h.docTypeId === t.id))
+      .map((t) => ({ companyId, projectId, stepId: step.id, docTypeId: t.id, name: t.name }));
+  });
+  if (data.length) await tx.projectDocItem.createMany({ data });
+  return data.length;
+}
+
+/**
+ * Marks a pending step done: checks it can be done (project running, not waiting on others, not paid-by-itself,
+ * QC checklists filled, every document collected), records it and tells the owners of the steps it unlocks.
+ */
+export async function completeStep(
+  tx: Tx, auth: { id: string; companyId: string }, p: Pick<Project, 'id' | 'code' | 'name' | 'status' | 'value'>,
+  steps: ProjectStep[], s: ProjectStep, note?: string | null, photos?: string[],
+) {
+  if (p.status !== 'ACTIVE') throw new BadRequestException(p.status === 'ON_HOLD' ? 'The project is on hold' : 'The project is closed');
+  if (s.status !== 'PENDING') throw new BadRequestException('This step is already done');
+  if (s.paymentKey && p.value.toNumber() > 0) throw new BadRequestException('This step ticks itself once the payment is confirmed. Log the payment, or skip the step.');
+  if (isLocked(s, steps)) {
+    const waiting = s.dependsOn.map((k) => steps.find((x) => x.key === k)).filter((x) => x?.status === 'PENDING').map((x) => x!.name);
+    throw new BadRequestException(`Waiting on: ${waiting.join(', ')}`);
+  }
+  await assertRequiredForms(tx, { stepId: s.id }, 'QC', s.key);
+  const missing = await tx.projectDocItem.findMany({ where: { stepId: s.id, status: { in: ['OUTSTANDING', 'REQUESTED'] } }, select: { name: true } });
+  if (missing.length) throw new BadRequestException(`Collect first: ${missing.map((m) => m.name).join(', ')} (or mark them not needed)`);
+  await tx.projectStep.update({ where: { id: s.id }, data: { status: 'DONE', doneAt: new Date(), doneById: auth.id, note: note?.trim() || null, photos: photos ?? [] } });
+  await event(tx, auth.companyId, p.id, auth.id, `${s.name}: done${note?.trim() ? ` · ${note.trim()}` : ''}`);
+  // Tell the owners of steps that this one just unlocked.
+  const after = steps.map((x) => (x.id === s.id ? { ...x, status: 'DONE' as const } : x));
+  const unlocked = after.filter((x) => x.status === 'PENDING' && x.dependsOn.includes(s.key) && !isLocked(x, after) && x.ownerId);
+  for (const u of unlocked) {
+    await notify(tx, auth.companyId, auth.id, [u.ownerId], { kind: 'step_ready', title: `Ready to start: ${u.name}`, body: `${p.code} · ${p.name}`, link: u.track === 'docs' ? `/docs/cases/${p.id}` : `/ops/projects/${p.id}` });
+  }
 }

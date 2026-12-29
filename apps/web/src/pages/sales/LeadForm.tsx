@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { INDIAN_STATES, KERALA_DISTRICTS } from '../../lib/ops';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, X } from 'lucide-react';
 import { Button, ErrorText, Field, Input, Select, cx } from '../../components/ui';
@@ -13,9 +14,9 @@ import { ConsumerNumberField, consumerDigits } from '../../components/kseb';
 type Form = {
   name: string; dial: string; phone: string; altPhone: string; email: string; sourceId: string; intent: Intent;
   segment: string; systemType: string; capacityKw: string; roofType: string; panelProductId: string; inverterProductId: string;
-  city: string; regionId: string; address: string; pincode: string; consumerNumber: string;
+  city: string; regionId: string; address: string; pincode: string; consumerNumber: string; state: string; district: string;
   monthlyBill: string; monthlyUnits: string; subsidy: string; loanNeeded: '' | 'yes' | 'no'; estimatedValue: string; requirement: string; gstCategory: string; gstin: string;
-  assignedToId: string; remark: string; nextFollowUpAt: string;
+  assignedToId: string; telecallerId: string; managerId: string; remark: string; nextFollowUpAt: string;
 };
 
 /** Country codes offered for the phone number. India numbers are saved without +91, as before. */
@@ -42,9 +43,10 @@ const fromLead = (l?: Lead): Form => ({
   segment: l ? s(l.segment) : 'Residential', systemType: l ? s(l.systemType) : 'On-grid', capacityKw: s(l?.capacityKw), roofType: s(l?.roofType),
   panelProductId: s(l?.panelProductId), inverterProductId: s(l?.inverterProductId),
   city: s(l?.city), regionId: s(l?.regionId), address: s(l?.address), pincode: s(l?.pincode), consumerNumber: s(l?.consumerNumber),
+  state: l ? s(l.state) : 'Kerala', district: s(l?.district),
   monthlyBill: s(l?.monthlyBill), monthlyUnits: s(l?.monthlyUnits), subsidy: s(l?.subsidy), loanNeeded: l?.loanNeeded == null ? '' : l.loanNeeded ? 'yes' : 'no',
   estimatedValue: s(l?.estimatedValue), requirement: s(l?.requirement), gstCategory: s(l?.gstCategory), gstin: s(l?.gstin),
-  assignedToId: 'auto', remark: '', nextFollowUpAt: toLocalInput(l?.nextFollowUpAt ?? null),
+  assignedToId: 'auto', telecallerId: '', managerId: '', remark: '', nextFollowUpAt: toLocalInput(l?.nextFollowUpAt ?? null),
 });
 
 const STEPS = [
@@ -78,7 +80,7 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
         name: form.name, phone: joinPhone(form.dial, form.phone), altPhone: opt(form.altPhone), email: opt(form.email), sourceId: form.sourceId || null, intent: form.intent,
         segment: opt(form.segment), systemType: opt(form.systemType), capacityKw: n(form.capacityKw), roofType: opt(form.roofType),
         panelProductId: form.panelProductId || null, inverterProductId: form.inverterProductId || null,
-        city: opt(form.city), regionId: form.regionId || null, address: opt(form.address), pincode: opt(form.pincode),
+        city: opt(form.city), regionId: form.regionId || null, address: opt(form.address), pincode: opt(form.pincode), state: opt(form.state), district: opt(form.district),
         consumerNumber: consumerDigits(form.consumerNumber) || null,
         monthlyBill: n(form.monthlyBill), monthlyUnits: n(form.monthlyUnits), subsidy: opt(form.subsidy), loanNeeded: form.loanNeeded === '' ? null : form.loanNeeded === 'yes',
         estimatedValue: n(form.estimatedValue), requirement: opt(form.requirement), gstCategory: form.gstCategory || null, gstin: opt(form.gstin),
@@ -92,6 +94,8 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
       }
       if (editing) return patch<Lead>(`/sales/leads/${lead!.id}`, body);
       if (form.assignedToId !== 'auto') body.assignedToId = form.assignedToId === 'none' ? null : form.assignedToId;
+      if (form.telecallerId) body.telecallerId = form.telecallerId;
+      if (form.managerId) body.managerId = form.managerId;
       if (form.remark.trim()) body.remark = form.remark.trim();
       return post<Lead>('/sales/leads', { ...body, allowDuplicate });
     },
@@ -261,7 +265,11 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
                   </Field>
                   <Field label="Address"><Input value={form.address} onChange={set('address')} /></Field>
                   <Field label="PIN code"><Input value={form.pincode} onChange={set('pincode')} /></Field>
+                  <Field label="District"><Input list="lead-districts" value={form.district} onChange={set('district')} /></Field>
+                  <Field label="State"><Input list="lead-states" value={form.state} onChange={set('state')} /></Field>
                 </div>
+                <datalist id="lead-states">{INDIAN_STATES.map((x) => <option key={x} value={x} />)}</datalist>
+                <datalist id="lead-districts">{KERALA_DISTRICTS.map((x) => <option key={x} value={x} />)}</datalist>
               </>
             )}
 
@@ -302,7 +310,7 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
             {step === 3 && (
               <>
                 {!editing && (
-                  <Field label="Assign to">
+                  <Field label="Sales executive">
                     {can('leads.assign') ? (
                       <Select value={form.assignedToId} onChange={set('assignedToId')}>
                         <option value="auto">Automatic (assignment rules)</option>
@@ -311,6 +319,22 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
                       </Select>
                     ) : <Input disabled value={`${me?.name} (you)`} />}
                   </Field>
+                )}
+                {!editing && can('leads.assign') && (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Telecaller" hint="Who calls the customer">
+                      <Select value={form.telecallerId} onChange={set('telecallerId')}>
+                        <option value="">Nobody for now</option>
+                        {meta?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                      </Select>
+                    </Field>
+                    <Field label="Manager" hint="Who looks after the deal">
+                      <Select value={form.managerId} onChange={set('managerId')}>
+                        <option value="">Nobody for now</option>
+                        {meta?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                      </Select>
+                    </Field>
+                  </div>
                 )}
                 <Field label="Next follow-up"><Input type="datetime-local" value={form.nextFollowUpAt} onChange={set('nextFollowUpAt')} /></Field>
                 {!editing && (

@@ -61,8 +61,26 @@ export interface Project {
   files: { id: string; name: string; key: string; uploadedBy: Ref | null; createdAt: string }[];
   events: { id: string; text: string; createdAt: string; user: Ref | null }[];
   finance: { value: number; paid: number; balance: number; pendingConfirm: number; stages: { key: string; label: string; pct: number; amount: number; dueBy: number; paid: boolean }[] };
-  can: { manage: boolean; logPayment: boolean; confirmPayment: boolean };
+  can: { manage: boolean; logPayment: boolean; confirmPayment: boolean; lock: boolean };
+  // Site
+  state: string | null; district: string | null; locationLink: string | null; installationType: string | null; roofType: string | null;
+  panelCapacityKw: number | null; floors: number | null; shadowFreeArea: number | null; ugCable: boolean | null;
+  // Order closure
+  consumerNumber: string | null; ksebPhone: string | null; aadhaarNumber: string | null;
+  ownershipChange: boolean | null; nameChange: boolean | null; loadChange: boolean | null;
+  serviceUpdates: boolean | null; paymentReminders: boolean | null;
+  // Money
+  loanAmount: number | null; loanStatus: LoanStatus | null; loanDisbursedOn: string | null; financialLock: boolean; financialLockedAt: string | null;
 }
+
+export type LoanStatus = 'applied' | 'sanctioned' | 'disbursed' | 'rejected';
+export const LOAN_STATUS: Record<LoanStatus, string> = { applied: 'Applied', sanctioned: 'Sanctioned', disbursed: 'Disbursed', rejected: 'Rejected' };
+export const INSTALLATION_TYPES = ['Rooftop', 'Ground mount', 'Elevated structure', 'Carport', 'Floating'];
+export const ROOF_TYPES = ['RCC / concrete', 'Sheet / metal', 'Tile', 'Asbestos', 'Other'];
+export const INDIAN_STATES = ['Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir', 'Ladakh', 'Lakshadweep', 'Puducherry'];
+export const KERALA_DISTRICTS = ['Alappuzha', 'Ernakulam', 'Idukki', 'Kannur', 'Kasaragod', 'Kollam', 'Kottayam', 'Kozhikode', 'Malappuram', 'Palakkad', 'Pathanamthitta', 'Thiruvananthapuram', 'Thrissur', 'Wayanad'];
+/** Yes / No / not asked, for the optional yes-no fields. */
+export const yesNo = (v: boolean | null | undefined) => (v == null ? null : v ? 'Yes' : 'No');
 
 export interface OpsMeta {
   templates: { id: string; name: string; isDefault: boolean }[];

@@ -1,14 +1,14 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsObject, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsObject, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { plain } from '../common/decimal';
 import { ownsKey } from '../common/files.controller';
 import { notify } from '../common/notify';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { leadScope } from '../sales/scope';
-import { createProject, ensureOpsDefaults, event, isLocked, paidTotal, PaymentStage, projectScope, settleStatus, syncTriggers, today } from './workflow';
+import { completeStep, createProject, ensureOpsDefaults, event, isLocked, paidTotal, PaymentStage, projectScope, settleStatus, syncTriggers, today } from './workflow';
 import { releaseProject } from '../inventory/stock';
 import { cancelPlannedAmcs } from '../amc/amc';
 import { assertRequiredForms, formsFor, saveResponse } from '../forms/forms';
@@ -55,6 +55,34 @@ class UpdateProjectDto {
   @IsOptional() @nullable() @IsUUID() managerId?: string | null;
   @IsOptional() @nullable() @Matches(DATE) targetDate?: string | null;
   @IsOptional() @nullable() @IsString() @MaxLength(2000) notes?: string | null;
+  // Site
+  @IsOptional() @nullable() @IsString() @MaxLength(60) state?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) district?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(500) @Matches(/^https?:\/\//, { message: 'Location link must start with http:// or https://' }) locationLink?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(40) installationType?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(40) roofType?: string | null;
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) panelCapacityKw?: number | null;
+  @IsOptional() @nullable() @IsInt() @Min(0) @Max(200) floors?: number | null;
+  @IsOptional() @nullable() @IsInt() @Min(0) @Max(10000000) shadowFreeArea?: number | null;
+  @IsOptional() @nullable() @IsBoolean() ugCable?: boolean | null;
+  // Order closure
+  @IsOptional() @nullable() @Matches(/^\d{6,20}$/, { message: 'Consumer number is digits only' }) consumerNumber?: string | null;
+  @IsOptional() @nullable() @Matches(/^[0-9+ -]{10,15}$/, { message: 'KSEB phone looks wrong' }) ksebPhone?: string | null;
+  @IsOptional() @nullable() @Matches(/^\d{12}$/, { message: 'Aadhaar number is 12 digits' }) aadhaarNumber?: string | null;
+  @IsOptional() @nullable() @IsBoolean() ownershipChange?: boolean | null;
+  @IsOptional() @nullable() @IsBoolean() nameChange?: boolean | null;
+  @IsOptional() @nullable() @IsBoolean() loadChange?: boolean | null;
+  @IsOptional() @nullable() @IsBoolean() serviceUpdates?: boolean | null;
+  @IsOptional() @nullable() @IsBoolean() paymentReminders?: boolean | null;
+  // Loan
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) loanAmount?: number | null;
+  @IsOptional() @nullable() @IsIn(['applied', 'sanctioned', 'disbursed', 'rejected']) loanStatus?: string | null;
+  @IsOptional() @nullable() @Matches(DATE) loanDisbursedOn?: string | null;
+}
+
+class LockDto {
+  @IsBoolean() locked: boolean;
+  @IsOptional() @IsString() @MaxLength(300) reason?: string;
 }
 
 class StatusDto {
@@ -232,6 +260,7 @@ export class ProjectsController {
       const qc = await tx.formTemplate.findMany({ where: { appliesTo: 'QC', active: true }, select: { typeKeys: true, required: true } });
       return plain({
         ...p,
+        aadhaarNumber: p.aadhaarNumber && !manage ? 'XXXX XXXX ' + p.aadhaarNumber.slice(-4) : p.aadhaarNumber,
         steps: p.steps.map(({ forms, ...s }) => {
           const locked = isLocked(s, p.steps);
           const lists = qc.filter((t) => t.typeKeys.includes(s.key));
@@ -247,7 +276,7 @@ export class ProjectsController {
           value, paid, balance: Math.round((value - paid) * 100) / 100, stages,
           pendingConfirm: p.payments.filter((x) => x.status === 'PENDING').reduce((a, x) => a + (x.refund ? -1 : 1) * x.amount.toNumber(), 0),
         },
-        can: { manage, logPayment: auth.permissions.has('payments.log'), confirmPayment: auth.permissions.has('payments.confirm') },
+        can: { manage, logPayment: auth.permissions.has('payments.log'), confirmPayment: auth.permissions.has('payments.confirm'), lock: auth.permissions.has('payments.confirm') },
       });
     });
   }
@@ -281,7 +310,7 @@ export class ProjectsController {
         if (!lead) throw new BadRequestException('Lead not found');
         if (lead.project) throw new BadRequestException(`This lead already has project ${lead.project.code}`);
         const quote = await tx.quote.findFirst({ where: { leadId: lead.id, status: 'ACCEPTED' }, orderBy: { decidedAt: 'desc' } });
-        extra = { quoteId: quote?.id ?? null, siteLat: lead.siteLat, siteLng: lead.siteLng };
+        extra = { quoteId: quote?.id ?? null, siteLat: lead.siteLat, siteLng: lead.siteLng, state: lead.state, district: lead.district, roofType: lead.roofType, consumerNumber: lead.consumerNumber };
       }
       if (dto.managerId) await this.checkUser(tx, dto.managerId);
       const p = await createProject(tx, { companyId: auth.companyId, actorId: auth.id, tz: auth.timezone }, { ...dto, ...extra });
@@ -295,12 +324,17 @@ export class ProjectsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const p = await this.find(tx, auth, id);
       if (dto.managerId) await this.checkUser(tx, dto.managerId);
-      const { targetDate, ...rest } = dto;
+      if (p.financialLock && dto.value !== undefined && dto.value !== p.value.toNumber()) {
+        throw new BadRequestException('Accounts have locked the money on this project. Ask them to unlock it before changing the contract value.');
+      }
+      const { targetDate, loanDisbursedOn, ...rest } = dto;
+      const asDay = (d: string | null) => (d ? new Date(d + 'T00:00:00Z') : null);
       const updated = await tx.project.update({
         where: { id },
         data: {
-          ...rest, ...(targetDate !== undefined && { targetDate: targetDate ? new Date(targetDate + 'T00:00:00Z') : null }),
-          ...(dto.financing === 'cash' && { loanBank: null }),
+          ...rest, ...(targetDate !== undefined && { targetDate: asDay(targetDate) }),
+          ...(loanDisbursedOn !== undefined && { loanDisbursedOn: asDay(loanDisbursedOn) }),
+          ...(dto.financing === 'cash' && { loanBank: null, loanAmount: null, loanStatus: null, loanDisbursedOn: null }),
         },
       });
       if (dto.managerId !== undefined && dto.managerId !== p.managerId) {
@@ -312,6 +346,20 @@ export class ProjectsController {
         await event(tx, auth.companyId, id, auth.id, `Contract value changed from ₹${p.value.toNumber().toLocaleString('en-IN')} to ₹${dto.value.toLocaleString('en-IN')}`);
       }
       return plain(updated);
+    });
+  }
+
+  /** Accounts freeze (or unfreeze) the contract value once the money is agreed. */
+  @Post('projects/:id/financial-lock')
+  @RequirePermissions('payments.confirm')
+  lock(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: LockDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const p = await this.find(tx, auth, id);
+      if (p.financialLock === dto.locked) return { ok: true };
+      if (!dto.locked && !dto.reason?.trim()) throw new BadRequestException('Say why the money is being unlocked');
+      await tx.project.update({ where: { id }, data: { financialLock: dto.locked, financialLockedAt: dto.locked ? new Date() : null } });
+      await event(tx, auth.companyId, id, auth.id, dto.locked ? 'Money locked by accounts' : `Money unlocked: ${dto.reason!.trim()}`);
+      return { ok: true };
     });
   }
 
@@ -383,23 +431,8 @@ export class ProjectsController {
       const s = steps.find((x) => x.id === stepId);
       if (!s) throw new NotFoundException('Step not found');
       if (s.ownerId !== auth.id && !auth.permissions.has('projects.manage')) throw new ForbiddenException('Only the person this step is given to, or a project manager, can mark it done');
-      if (p.status !== 'ACTIVE') throw new BadRequestException(p.status === 'ON_HOLD' ? 'The project is on hold' : 'The project is closed');
-      if (s.status !== 'PENDING') throw new BadRequestException('This step is already done');
-      if (s.paymentKey && p.value.toNumber() > 0) throw new BadRequestException('This step ticks itself once the payment is confirmed. Log the payment, or skip the step.');
-      if (isLocked(s, steps)) {
-        const waiting = s.dependsOn.map((k) => steps.find((x) => x.key === k)).filter((x) => x?.status === 'PENDING').map((x) => x!.name);
-        throw new BadRequestException(`Waiting on: ${waiting.join(', ')}`);
-      }
       for (const k of dto.photos ?? []) if (!ownsKey(auth.companyId, k)) throw new BadRequestException('Unknown photo');
-      await assertRequiredForms(tx, { stepId }, 'QC', s.key);
-      await tx.projectStep.update({ where: { id: stepId }, data: { status: 'DONE', doneAt: new Date(), doneById: auth.id, note: dto.note?.trim() || null, photos: dto.photos ?? [] } });
-      await event(tx, auth.companyId, id, auth.id, `${s.name}: done${dto.note?.trim() ? ` · ${dto.note.trim()}` : ''}`);
-      // Tell the owners of steps that this one just unlocked.
-      const after = steps.map((x) => (x.id === stepId ? { ...x, status: 'DONE' as const } : x));
-      const unlocked = after.filter((x) => x.status === 'PENDING' && x.dependsOn.includes(s.key) && !isLocked(x, after) && x.ownerId);
-      for (const u of unlocked) {
-        await notify(tx, auth.companyId, auth.id, [u.ownerId], { kind: 'step_ready', title: `Ready to start: ${u.name}`, body: `${p.code} · ${p.name}`, link: `/ops/projects/${id}` });
-      }
+      await completeStep(tx, auth, p, steps, s, dto.note, dto.photos);
       await syncTriggers(tx, auth.companyId, id, auth.id);
       return { ok: true };
     });

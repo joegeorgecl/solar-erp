@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ItemStatus, Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { plain } from '../common/decimal';
 import { nextCode } from '../common/numbering';
@@ -33,15 +33,31 @@ class ImportDto {
   @IsArray() @ArrayMinSize(1, { message: 'The file has no rows' }) @ArrayMaxSize(2000, { message: 'Import at most 2000 rows at a time' }) @ValidateNested({ each: true }) @Type(() => ItemDto) rows: ItemDto[];
 }
 
+export const VENDOR_TYPES = ['Panel trader', 'Inverter trader', 'Manufacturer', 'Distributor', 'Fabricator', 'Service provider', 'Other'];
+export const VENDOR_GST_CATEGORIES = ['Registered regular', 'Registered composition', 'Unregistered', 'SEZ', 'Overseas', 'Deemed export', 'UIN holder'];
+
 class VendorDto {
   @IsString() @MinLength(1) @MaxLength(120) name: string;
   @IsOptional() @nullable() @IsString() @MaxLength(80) contactName?: string | null;
   @IsOptional() @nullable() @IsString() @MaxLength(20) phone?: string | null;
   @IsOptional() @nullable() @IsString() @MaxLength(120) email?: string | null;
   @IsOptional() @nullable() @Matches(/^[0-9A-Z]{15}$/, { message: 'GSTIN is 15 letters and digits' }) gstin?: string | null;
+  @IsOptional() @nullable() @IsIn(VENDOR_GST_CATEGORIES) gstCategory?: string | null;
+  @IsOptional() @nullable() @Matches(/^[A-Z]{5}[0-9]{4}[A-Z]$/, { message: 'PAN is 10 letters and digits, like ABCDE1234F' }) pan?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(80) tdsCategory?: string | null;
+  @IsOptional() @nullable() @IsIn(VENDOR_TYPES) companyType?: string | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(40, { each: true }) categories?: string[];
   @IsOptional() @nullable() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(80) city?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) state?: string | null;
+  @IsOptional() @nullable() @IsInt() @Min(1) @Max(5) rating?: number | null;
   @IsOptional() @nullable() @IsString() @MaxLength(500) notes?: string | null;
   @IsOptional() @IsBoolean() active?: boolean;
+}
+
+class BlacklistDto {
+  @IsBoolean() blacklisted: boolean;
+  @IsOptional() @IsString() @MaxLength(300) reason?: string;
 }
 
 class WarehouseDto {
@@ -51,6 +67,8 @@ class WarehouseDto {
   @IsOptional() @nullable() @IsString() @MaxLength(80) city?: string | null;
   @IsOptional() @IsBoolean() isDefault?: boolean;
   @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @IsIn(['warehouse', 'person']) kind?: 'warehouse' | 'person'; // person = field stock someone carries
+  @IsOptional() @nullable() @IsUUID() holderId?: string | null;
 }
 
 class SettingsDto {
@@ -79,14 +97,18 @@ export class ItemsController {
   meta(@Auth() auth: AuthContext) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await ensureInventoryDefaults(tx, auth.companyId);
-      const [warehouses, items, vendors, company] = await Promise.all([
-        tx.warehouse.findMany({ orderBy: [{ isDefault: 'desc' }, { name: 'asc' }] }),
+      const [warehouses, items, vendors, company, projects, people] = await Promise.all([
+        tx.warehouse.findMany({ orderBy: [{ isDefault: 'desc' }, { kind: 'desc' }, { name: 'asc' }], include: { holder: { select: { id: true, name: true } } } }),
         tx.item.findMany({ where: { status: { not: 'DISCONTINUED' } }, select: { id: true, sku: true, name: true, brand: true, model: true, category: true, unit: true, avgCost: true, gstRate: true, minOrderQty: true, serialTracked: true, status: true }, orderBy: { name: 'asc' } }),
-        tx.vendor.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+        tx.vendor.findMany({ where: { active: true, blacklisted: false }, select: { id: true, name: true, categories: true }, orderBy: { name: 'asc' } }),
         tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { poApprovalAbove: true } }),
+        // Open projects, for direct-to-site purchase orders.
+        tx.project.findMany({ where: { status: { in: ['ACTIVE', 'ON_HOLD'] } }, select: { id: true, code: true, name: true, city: true }, orderBy: { createdAt: 'desc' }, take: 500 }),
+        // Who can hold field stock.
+        tx.user.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
       ]);
       return plain({
-        warehouses, items, vendors, units: UNITS, poApprovalAbove: company.poApprovalAbove,
+        warehouses, items, vendors, projects, people, units: UNITS, vendorTypes: VENDOR_TYPES, vendorGstCategories: VENDOR_GST_CATEGORIES, poApprovalAbove: company.poApprovalAbove,
         categories: [...new Set(items.map((i) => i.category).filter(Boolean))].sort(),
         brands: [...new Set(items.map((i) => i.brand).filter(Boolean))].sort(),
       });
@@ -276,10 +298,24 @@ export class ItemsController {
     });
   }
 
+  /** Blacklisted vendors stay on old orders but can't get new ones. */
+  @Post('vendors/:id/blacklist')
+  @RequirePermissions('items.manage')
+  blacklist(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: BlacklistDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      if (!(await tx.vendor.findUnique({ where: { id } }))) throw new NotFoundException('Vendor not found');
+      if (dto.blacklisted && (dto.reason?.trim().length ?? 0) < 3) throw new BadRequestException('Say why this vendor is blacklisted');
+      return tx.vendor.update({ where: { id }, data: { blacklisted: dto.blacklisted, blacklistReason: dto.blacklisted ? `${dto.reason!.trim()} (${auth.name})` : null } });
+    });
+  }
+
   private vendorFields(dto: VendorDto) {
     return {
       name: dto.name.trim(), contactName: dto.contactName?.trim() || null, phone: dto.phone?.trim() || null, email: dto.email?.trim() || null,
-      gstin: dto.gstin || null, address: dto.address?.trim() || null, notes: dto.notes?.trim() || null, active: dto.active ?? true,
+      gstin: dto.gstin || null, gstCategory: dto.gstCategory || null, pan: dto.pan || null, tdsCategory: dto.tdsCategory?.trim() || null,
+      companyType: dto.companyType || null, categories: [...new Set((dto.categories ?? []).map((c) => c.trim()).filter(Boolean))],
+      address: dto.address?.trim() || null, city: dto.city?.trim() || null, state: dto.state?.trim() || null, rating: dto.rating ?? null,
+      notes: dto.notes?.trim() || null, active: dto.active ?? true,
     };
   }
 
@@ -291,8 +327,10 @@ export class ItemsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const code = dto.code.trim().toUpperCase();
       if (await tx.warehouse.findFirst({ where: { code } })) throw new BadRequestException(`Warehouse code ${code} is taken`);
+      const holderId = await this.checkHolder(tx, dto.kind ?? 'warehouse', dto.holderId);
+      if (dto.isDefault && holderId) throw new BadRequestException("A person's field stock cannot be the default warehouse");
       if (dto.isDefault) await tx.warehouse.updateMany({ data: { isDefault: false } });
-      return tx.warehouse.create({ data: { companyId: auth.companyId, code, name: dto.name.trim(), address: dto.address?.trim() || null, city: dto.city?.trim() || null, isDefault: !!dto.isDefault, active: true } });
+      return tx.warehouse.create({ data: { companyId: auth.companyId, code, name: dto.name.trim(), address: dto.address?.trim() || null, city: dto.city?.trim() || null, isDefault: !!dto.isDefault, active: true, kind: holderId ? 'person' : 'warehouse', holderId } });
     });
   }
 
@@ -309,8 +347,12 @@ export class ItemsController {
         if (w.isDefault) throw new BadRequestException('The default warehouse cannot be closed');
         if (await this.holdsStock(tx, id)) throw new BadRequestException('This warehouse still holds stock. Move it out first.');
       }
+      const kind = dto.kind ?? w.kind;
+      const holderId = await this.checkHolder(tx, kind, dto.holderId === undefined ? w.holderId : dto.holderId);
+      if (kind !== w.kind && (await this.holdsStock(tx, id))) throw new BadRequestException('Empty it before switching between a warehouse and field stock');
+      if ((dto.isDefault || w.isDefault) && holderId) throw new BadRequestException("A person's field stock cannot be the default warehouse");
       if (dto.isDefault) await tx.warehouse.updateMany({ where: { id: { not: id } }, data: { isDefault: false } });
-      return tx.warehouse.update({ where: { id }, data: { code, name: dto.name.trim(), address: dto.address?.trim() || null, city: dto.city?.trim() || null, isDefault: dto.isDefault ?? w.isDefault, active: dto.isDefault ? true : dto.active ?? w.active } });
+      return tx.warehouse.update({ where: { id }, data: { code, name: dto.name.trim(), address: dto.address?.trim() || null, city: dto.city?.trim() || null, isDefault: dto.isDefault ?? w.isDefault, active: dto.isDefault ? true : dto.active ?? w.active, kind: holderId ? 'person' : 'warehouse', holderId } });
     });
   }
 
@@ -319,6 +361,14 @@ export class ItemsController {
   async settings(@Auth() auth: AuthContext, @Body() dto: SettingsDto) {
     // The company row is not writable by the tenant role; this touches only the caller's own company.
     return plain(await this.prisma.admin.company.update({ where: { id: auth.companyId }, data: { poApprovalAbove: dto.poApprovalAbove ?? null }, select: { poApprovalAbove: true } }));
+  }
+
+  /** Field stock needs the active person who carries it; a plain warehouse has nobody. */
+  private async checkHolder(tx: Prisma.TransactionClient, kind: string, holderId: string | null | undefined) {
+    if (kind !== 'person') return null;
+    if (!holderId) throw new BadRequestException('Field stock needs the person who carries it');
+    if (!(await tx.user.findFirst({ where: { id: holderId, status: 'ACTIVE' } }))) throw new BadRequestException('That person is not an active user');
+    return holderId;
   }
 
   private async holdsStock(tx: Tx, warehouseId: string) {

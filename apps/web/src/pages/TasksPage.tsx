@@ -25,14 +25,19 @@ export default function TasksPage() {
   const [view, setView] = useState<'mine' | 'created'>('mine');
   const [due, setDue] = useState<string>('open');
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ title: '', description: '', dueAt: '', assignedToId: '' });
+  const [form, setForm] = useState({ title: '', description: '', dueAt: '', assignedToId: '', projectId: '' });
+  const opsOn = !!me?.modules?.includes('operations');
 
   const tasks = useQuery({ queryKey: ['tasks', view, due], queryFn: () => get<TaskList>(`/tasks?view=${view}&due=${due}`) });
   const users = useQuery({ queryKey: ['users'], queryFn: () => get<User[]>('/users'), enabled: can('tasks.assign') && can('users.view', 'users.manage') });
+  const projects = useQuery({
+    queryKey: ['task-projects'], enabled: open && opsOn,
+    queryFn: () => get<{ items: { id: string; code: string; name: string }[] }>('/ops/projects?status=active&size=1000'),
+  });
   const refresh = () => qc.invalidateQueries({ queryKey: ['tasks'] });
 
   const create = useMutation({
-    mutationFn: () => post('/tasks', { title: form.title, description: form.description || undefined, dueAt: fromLocalInput(form.dueAt), assignedToId: form.assignedToId || undefined }),
+    mutationFn: () => post('/tasks', { title: form.title, description: form.description || undefined, dueAt: fromLocalInput(form.dueAt), assignedToId: form.assignedToId || undefined, projectId: form.projectId || undefined }),
     onSuccess: () => { setOpen(false); refresh(); },
   });
   const toggle = useMutation({ mutationFn: (t: Task) => patch(`/tasks/${t.id}`, { status: t.status === 'OPEN' ? 'DONE' : 'OPEN' }), onSuccess: refresh });
@@ -41,7 +46,7 @@ export default function TasksPage() {
   const now = new Date();
   return (
     <div className="mx-auto max-w-4xl">
-      <PageHeader title="Tasks" subtitle="Your to-do list. Tasks linked to a lead also show on that lead." actions={<Button onClick={() => { create.reset(); setForm({ title: '', description: '', dueAt: '', assignedToId: '' }); setOpen(true); }}><Plus className="size-4" /> New task</Button>} />
+      <PageHeader title="Tasks" subtitle="Your to-do list. Tasks linked to a lead or project also show there." actions={<Button onClick={() => { create.reset(); setForm({ title: '', description: '', dueAt: '', assignedToId: '', projectId: '' }); setOpen(true); }}><Plus className="size-4" /> New task</Button>} />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="flex rounded-lg border border-slate-300 bg-white p-0.5 shadow-sm">
@@ -73,6 +78,7 @@ export default function TasksPage() {
                     {t.dueAt && <span className={cx(late && 'font-medium text-red-600')}>Due {fmtDate(t.dueAt)}</span>}
                     {view === 'created' ? <span>For {t.assignedTo.name}</span> : t.createdBy && t.createdBy.id !== me?.id && <span>From {t.createdBy.name}</span>}
                     {t.lead && <Link to={`/sales/leads/${t.lead.id}`} className="text-brand-600 hover:underline">{t.lead.code} {t.lead.name}</Link>}
+                    {t.project && <Link to={`/ops/projects/${t.project.id}`} className="text-brand-600 hover:underline">{t.project.code} {t.project.name}</Link>}
                   </div>
                 </div>
                 {t.createdBy?.id === me?.id && <Button variant="ghost" title="Delete" onClick={() => confirm('Delete this task?') && remove.mutate(t)}><Trash2 className="size-4" /></Button>}
@@ -92,6 +98,14 @@ export default function TasksPage() {
             <Select value={form.assignedToId} onChange={(e) => setForm({ ...form, assignedToId: e.target.value })}>
               <option value="">Me</option>
               {users.data.filter((u) => u.status === 'ACTIVE' && u.id !== me?.id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </Select>
+          </Field>
+        )}
+        {opsOn && (
+          <Field label="Project (optional)">
+            <Select value={form.projectId} onChange={(e) => setForm({ ...form, projectId: e.target.value })}>
+              <option value="">None</option>
+              {projects.data?.items.map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
             </Select>
           </Field>
         )}

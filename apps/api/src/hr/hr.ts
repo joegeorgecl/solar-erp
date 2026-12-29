@@ -1,5 +1,6 @@
 // Calendar maths for HR: pay periods, holidays and weekly offs, company-local times.
-import { dayStart } from '../common/dates';
+import { dayKey, dayStart } from '../common/dates';
+import type { Tx } from '../prisma/prisma.service';
 
 /** "2026-12-22" as the Date stored in a DATE column. */
 export const asDate = (key: string) => new Date(`${key}T00:00:00Z`);
@@ -53,3 +54,33 @@ export const KIND_LABEL = {
   MISSED_OUT: 'Missed check-out',
   WRONG_TIMES: 'Wrong times',
 } as const;
+
+/** Hours worked decide what a closed day counts as: a full day, a half day, or too short to count. */
+export function dayPart(minutes: number | null, fullDayHours: number, halfDayHours: number): 'full' | 'half' | 'short' | null {
+  if (minutes == null) return null;
+  if (minutes >= fullDayHours * 60) return 'full';
+  if (minutes >= halfDayHours * 60) return 'half';
+  return 'short';
+}
+
+/**
+ * Closes days left open past the company's auto-close time ("21:00"): the day ends at that time,
+ * with a note, so a forgotten "end day" doesn't leave it open for ever. Runs whenever attendance is read.
+ */
+export async function autoCloseDays(tx: Tx, tz: string, autoCloseAt: string | null, userIds?: string[]) {
+  if (!autoCloseAt) return 0;
+  const now = new Date();
+  const today = dayKey(tz, now);
+  const open = await tx.attendanceDay.findMany({
+    where: { outAt: null, date: { lte: asDate(today) }, ...(userIds && { userId: { in: userIds } }) },
+    select: { id: true, date: true, inAt: true, note: true },
+  });
+  let n = 0;
+  for (const d of open) {
+    const closeAt = localTime(tz, keyOf(d.date), autoCloseAt);
+    if (closeAt > now || closeAt <= d.inAt) continue; // not yet time, or the day started after the close time
+    await tx.attendanceDay.update({ where: { id: d.id }, data: { outAt: closeAt, note: [d.note, `Closed automatically at ${autoCloseAt}`].filter(Boolean).join(' · ') } });
+    n++;
+  }
+  return n;
+}

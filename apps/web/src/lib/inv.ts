@@ -1,13 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
 import { get } from './api';
 
-export interface Warehouse { id: string; code: string; name: string; address: string | null; city: string | null; isDefault: boolean; active: boolean }
+export interface Warehouse { id: string; code: string; name: string; address: string | null; city: string | null; isDefault: boolean; active: boolean; kind?: 'warehouse' | 'person'; holderId?: string | null; holder?: { id: string; name: string } | null }
 export interface ItemRef { id: string; sku: string; name: string; brand?: string | null; model?: string | null; category?: string | null; unit: string; avgCost?: number; gstRate?: number | null; minOrderQty?: number | null; serialTracked?: boolean; status?: ItemStatus }
 export type ItemStatus = 'ACTIVE' | 'INACTIVE' | 'DISCONTINUED';
 export interface InvMeta {
   warehouses: Warehouse[];
   items: ItemRef[];
-  vendors: { id: string; name: string }[];
+  vendors: { id: string; name: string; categories: string[] }[];
+  projects: { id: string; code: string; name: string; city: string | null }[];
+  people: { id: string; name: string }[];
+  vendorTypes: string[];
+  vendorGstCategories: string[];
   units: string[];
   categories: string[];
   brands: string[];
@@ -64,8 +68,17 @@ export interface Dispatch {
   project?: { id: string; code: string; name: string; city: string | null; address?: string | null; phone?: string };
   warehouse?: { name: string };
   createdBy?: { name: string } | null;
-  lines: { id: string; materialId: string; qty: number; item: { name: string; unit: string; serialTracked?: boolean } }[];
+  lines: { id: string; materialId: string; qty: number; shortQty?: number | null; shortOutcome?: string | null; item: { name: string; unit: string; serialTracked?: boolean } }[];
+  routeId?: string | null; dropResult?: 'delivered' | 'partial' | 'failed' | null; dropNote?: string | null;
 }
 
 /** 12.5 → "12.5", 3 → "3": quantities without trailing zeros. */
 export const qty = (n: number) => (Math.round(n * 1000) / 1000).toLocaleString('en-IN', { maximumFractionDigits: 3 });
+
+export type FlowType = 'standard' | 'direct_site' | 'structure';
+export const FLOW_TYPE: Record<FlowType, { label: string; hint: string }> = {
+  standard: { label: 'To the warehouse', hint: 'Goods come into the warehouse and wait for projects.' },
+  direct_site: { label: 'Direct to site', hint: "The vendor delivers to the customer's site; receiving it books it straight to the project." },
+  structure: { label: 'Structure purchase', hint: 'Mounting structure from a fabricator, usually made for one project.' },
+};
+export const VENDOR_CATEGORIES = ['Panels', 'Inverters', 'Batteries', 'Structure', 'Cables', 'Earthing & protection', 'Accessories', 'Services', 'Transport'];

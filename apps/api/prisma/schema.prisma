@@ -66,12 +66,24 @@ model Company {
   visitLeadDays       Int           @default(7) @map("visit_lead_days") // AMC visit tickets are raised this many days before they fall due
   weeklyOffs          Int[]         @default([0]) @map("weekly_offs") // days of the week nobody is expected to work: 0 = Sunday … 6 = Saturday
   payPeriodStart      Int           @default(1) @map("pay_period_start") // day of the month a pay period starts (1–28); 1 = calendar month
+  fullDayHours        Decimal       @default(8) @map("full_day_hours") @db.Decimal(4, 2) // fewer hours than this is a half day
+  halfDayHours        Decimal       @default(4) @map("half_day_hours") @db.Decimal(4, 2) // fewer hours than this is absent
+  autoCloseAt         String?       @map("auto_close_at") // "21:00": a day still open at this time is closed by itself
+  proposalSettings    Json          @default("{}") @map("proposal_settings") // what the printed proposal shows
   status              CompanyStatus @default(ACTIVE)
   planId              String        @map("plan_id") @db.Uuid
   plan                Plan          @relation(fields: [planId], references: [id])
   createdAt           DateTime      @default(now()) @map("created_at")
 
   users         User[]
+  docTypes      DocType[]
+  docItems      ProjectDocItem[]
+  stepFollowUps StepFollowUp[]
+  subsidySchemes SubsidyScheme[]
+  vehicles      Vehicle[]
+  drivers       Driver[]
+  routes        DeliveryRoute[]
+  fieldStaff    FieldStaff[]
   customFields  CustomField[]
   leadDocuments LeadDocument[]
   ksebSections  KsebSection[]
@@ -158,6 +170,14 @@ model User {
   teams              TeamMember[]
   regions            UserRegion[]
   assignedLeads      Lead[]                 @relation("LeadAssignee")
+  telecallerLeads    Lead[]                 @relation("LeadTelecaller")
+  grade              String? // e.g. L1, Senior: shown on the operations team page
+  fieldStock         Warehouse[]            @relation("FieldStockHolder")
+  docCases           Project[]              @relation("DocsOwner")
+  docRequests        ProjectDocItem[]       @relation("DocRequestedFrom")
+  followUps          StepFollowUp[]         @relation("FollowUpBy")
+  escalationsToMe    ProjectStep[]          @relation("StepEscalatedTo")
+  managedLeads       Lead[]                 @relation("LeadManager")
   leadDocuments      LeadDocument[]         @relation("LeadDocUploader")
   formResponses      FormResponse[]         @relation("FormFiller")
   workOrders         WorkOrder[]            @relation("WorkOrderAssignee")
@@ -270,6 +290,8 @@ model Region {
   users     UserRegion[]
   leads     Lead[]
   projects  Project[]
+  routes    DeliveryRoute[]
+  fieldStaff FieldStaff[]
 
   @@unique([companyId, name])
   @@map("regions")
@@ -362,7 +384,13 @@ model Lead {
   requirement       String? // what the customer wants
   estimatedValue    Int?              @map("estimated_value") // rupees
   assignedToId      String?           @map("assigned_to_id") @db.Uuid
-  assignedTo        User?             @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  assignedTo        User?             @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull) // the sales executive
+  telecallerId      String?           @map("telecaller_id") @db.Uuid
+  telecaller        User?             @relation("LeadTelecaller", fields: [telecallerId], references: [id], onDelete: SetNull)
+  managerId         String?           @map("manager_id") @db.Uuid
+  manager           User?             @relation("LeadManager", fields: [managerId], references: [id], onDelete: SetNull)
+  state             String?
+  district          String?
   createdById       String?           @map("created_by_id") @db.Uuid
   createdBy         User?             @relation("LeadCreator", fields: [createdById], references: [id], onDelete: SetNull)
   nextFollowUpAt    DateTime?         @map("next_follow_up_at")
@@ -375,6 +403,7 @@ model Lead {
   siteLng           Float?            @map("site_lng")
   wonKw             Decimal?          @map("won_kw") @db.Decimal(10, 3) // capacity of the accepted quote
   closurePending    Boolean           @default(false) @map("closure_pending") // order closure waiting for approval
+  closureInfo       Json?             @map("closure_info") // KSEB checklist given at order closure, copied to the project
   // Solar system the customer wants
   capacityKw        Decimal?          @map("capacity_kw") @db.Decimal(10, 3)
   systemType        String?           @map("system_type") // On-grid / Off-grid / Hybrid
@@ -408,6 +437,7 @@ model Lead {
   @@unique([companyId, code])
   @@index([companyId, stageId])
   @@index([companyId, assignedToId])
+  @@index([companyId, telecallerId])
   @@index([companyId, phone])
   @@index([companyId, consumerNumber])
   @@index([companyId, nextFollowUpAt])
@@ -508,6 +538,8 @@ model Task {
   createdBy    User?      @relation("TaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
   leadId       String?    @map("lead_id") @db.Uuid
   lead         Lead?      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  projectId    String?    @map("project_id") @db.Uuid
+  project      Project?   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   completedAt  DateTime?  @map("completed_at")
   createdAt    DateTime   @default(now()) @map("created_at")
 
@@ -619,6 +651,9 @@ model Quote {
   total            Decimal           @default(0) @db.Decimal(14, 2)
   approvalRequired Boolean           @default(false) @map("approval_required") // discount above the creator's limit, or a price below floor
   capacityKw       Decimal?          @map("capacity_kw") @db.Decimal(10, 3) // total kW of the items
+  unitsPerDay      Decimal?          @map("units_per_day") @db.Decimal(10, 2) // expected generation, kWh a day
+  ksebCharges      Decimal?          @map("kseb_charges") @db.Decimal(14, 2) // KSEB fees, shown apart from the system price
+  subsidyAmount    Decimal?          @map("subsidy_amount") @db.Decimal(14, 2) // expected subsidy, for the "after subsidy" cost
   notes            String?
   terms            String?
   createdById      String            @map("created_by_id") @db.Uuid
@@ -794,6 +829,8 @@ model WorkLocation {
   companyId  String          @map("company_id") @db.Uuid
   company    Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
   name       String
+  kind       String          @default("office") // office | warehouse
+  address    String?
   lat        Float
   lng        Float
   radius     Int             @default(200)
@@ -949,6 +986,39 @@ model Project {
   value          Decimal           @default(0) @db.Decimal(14, 2) // contract value incl. GST
   financing      String            @default("cash") // cash | loan
   loanBank       String?           @map("loan_bank")
+  loanAmount     Decimal?          @map("loan_amount") @db.Decimal(14, 2)
+  loanStatus     String?           @map("loan_status") // applied | sanctioned | disbursed | rejected
+  loanDisbursedOn DateTime?        @map("loan_disbursed_on") @db.Date
+  financialLock  Boolean           @default(false) @map("financial_lock") // value frozen by accounts
+  financialLockedAt DateTime?      @map("financial_locked_at")
+  // Site
+  state          String?
+  district       String?
+  locationLink   String?           @map("location_link")
+  installationType String?         @map("installation_type") // Rooftop, Ground mount, Carport…
+  roofType       String?           @map("roof_type")
+  panelCapacityKw Decimal?         @map("panel_capacity_kw") @db.Decimal(10, 3) // total panel kWp (DC)
+  floors         Int?
+  shadowFreeArea Int?              @map("shadow_free_area") // sq ft
+  ugCable        Boolean?          @map("ug_cable") // underground cable needed
+  // Order closure (KSEB paperwork)
+  consumerNumber String?           @map("consumer_number")
+  ksebPhone      String?           @map("kseb_phone") // phone registered with KSEB
+  aadhaarNumber  String?           @map("aadhaar_number")
+  ownershipChange Boolean?         @map("ownership_change")
+  nameChange     Boolean?          @map("name_change")
+  loadChange     Boolean?          @map("load_change") // connected load change
+  // What the customer agreed to receive (null = not asked yet)
+  serviceUpdates Boolean?          @map("service_updates")
+  paymentReminders Boolean?        @map("payment_reminders")
+  // Documentation case
+  docsOwnerId    String?           @map("docs_owner_id") @db.Uuid // who runs the paperwork
+  docsOwner      User?             @relation("DocsOwner", fields: [docsOwnerId], references: [id], onDelete: SetNull)
+  subsidySchemeId String?          @map("subsidy_scheme_id") @db.Uuid
+  subsidyScheme  SubsidyScheme?    @relation(fields: [subsidySchemeId], references: [id], onDelete: SetNull)
+  subsidyExpected Decimal?         @map("subsidy_expected") @db.Decimal(14, 2)
+  subsidyReceived Decimal?         @map("subsidy_received") @db.Decimal(14, 2)
+  subsidyReceivedOn DateTime?      @map("subsidy_received_on") @db.Date
   status         ProjectStatus     @default(ACTIVE)
   managerId      String?           @map("manager_id") @db.Uuid
   manager        User?             @relation("ProjectManager", fields: [managerId], references: [id], onDelete: SetNull)
@@ -981,6 +1051,10 @@ model Project {
   tickets        ServiceTicket[]
   forms          FormResponse[]
   workOrders     WorkOrder[]
+  pos            PurchaseOrder[]
+  tasks          Task[]
+  docItems       ProjectDocItem[]
+  followUps      StepFollowUp[]
 
   serials ItemSerial[]
 
@@ -1019,6 +1093,15 @@ model ProjectStep {
   note       String?
   photos     String[]       @default([])
   forms      FormResponse[]
+  // Escalation: the step is stuck and someone senior must act
+  escalatedAt   DateTime?   @map("escalated_at")
+  escalationNote String?    @map("escalation_note")
+  escalatedById String?     @map("escalated_by_id") @db.Uuid
+  escalatedToId String?     @map("escalated_to_id") @db.Uuid
+  escalatedTo   User?       @relation("StepEscalatedTo", fields: [escalatedToId], references: [id], onDelete: SetNull)
+  escalationClosedAt DateTime? @map("escalation_closed_at")
+  docItems   ProjectDocItem[]
+  followUps  StepFollowUp[]
   createdAt  DateTime       @default(now()) @map("created_at")
 
   @@unique([projectId, key])
@@ -1062,6 +1145,7 @@ model ProjectDocument {
   uploadedById String?  @map("uploaded_by_id") @db.Uuid
   uploadedBy   User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
   createdAt    DateTime @default(now()) @map("created_at")
+  docItems     ProjectDocItem[]
 
   @@map("project_documents")
 }
@@ -1175,6 +1259,9 @@ model Warehouse {
   company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
   code      String
   name      String
+  kind      String   @default("warehouse") // warehouse | person (stock a field person carries)
+  holderId  String?  @map("holder_id") @db.Uuid
+  holder    User?    @relation("FieldStockHolder", fields: [holderId], references: [id], onDelete: SetNull)
   address   String?
   city      String?
   isDefault Boolean  @default(false) @map("is_default") // new projects draw from here
@@ -1306,7 +1393,17 @@ model Vendor {
   phone       String?
   email       String?
   gstin       String?
+  gstCategory String?         @map("gst_category") // Registered regular, Composition, Unregistered…
+  pan         String?
+  tdsCategory String?         @map("tds_category")
+  companyType String?         @map("company_type") // Panel trader, Manufacturer, Fabricator…
+  categories  String[]        @default([]) // what they supply: Panels, Inverters, Structure…
   address     String?
+  city        String?
+  state       String?
+  rating      Int? // quality rating 1-5
+  blacklisted Boolean         @default(false)
+  blacklistReason String?     @map("blacklist_reason")
   notes       String?
   active      Boolean         @default(true)
   createdAt   DateTime        @default(now()) @map("created_at")
@@ -1336,6 +1433,9 @@ model PurchaseOrder {
   warehouseId  String    @map("warehouse_id") @db.Uuid
   warehouse    Warehouse @relation(fields: [warehouseId], references: [id])
   status       PoStatus  @default(DRAFT)
+  flowType     String    @default("standard") @map("flow_type") // standard | direct_site | structure
+  projectId    String?   @map("project_id") @db.Uuid // direct-to-site: the site the vendor delivers to
+  project      Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
   orderedOn    DateTime? @map("ordered_on") @db.Date
   expectedOn   DateTime? @map("expected_on") @db.Date
   notes        String?
@@ -1419,6 +1519,10 @@ model Dispatch {
   warehouseId  String         @map("warehouse_id") @db.Uuid
   warehouse    Warehouse      @relation(fields: [warehouseId], references: [id])
   status       DispatchStatus @default(PACKING)
+  routeId      String?        @map("route_id") @db.Uuid
+  route        DeliveryRoute? @relation(fields: [routeId], references: [id], onDelete: SetNull)
+  dropResult   String?        @map("drop_result") // delivered | partial | failed
+  dropNote     String?        @map("drop_note")
   mode         String         @default("vehicle") // vehicle | courier | pickup
   vehicle      String?
   driver       String?
@@ -1453,6 +1557,9 @@ model DispatchLine {
   itemId     String          @map("item_id") @db.Uuid
   item       Item            @relation(fields: [itemId], references: [id])
   qty        Decimal         @db.Decimal(12, 3)
+  shortQty   Decimal?        @map("short_qty") @db.Decimal(12, 3) // did not reach the site
+  shortOutcome String?       @map("short_outcome") // null = to resolve | resent | lost | returned
+  shortNote  String?         @map("short_note")
 
   @@map("dispatch_lines")
 }
@@ -1889,4 +1996,165 @@ model ItemSerial {
   @@index([companyId, serial])
   @@index([companyId, projectId])
   @@map("item_serials")
+}
+
+/// Every document the business can ask for (Aadhaar, feasibility letter, MNRE e-token…).
+model DocType {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  authority   String? // KSEB, MNRE, Bank, Customer…
+  description String?
+  retired     Boolean  @default(false)
+  createdAt   DateTime @default(now()) @map("created_at")
+  items       ProjectDocItem[]
+
+  @@unique([companyId, name])
+  @@map("doc_types")
+}
+
+/// One document a project's paperwork step must collect.
+model ProjectDocItem {
+  id              String          @id @default(uuid()) @db.Uuid
+  companyId       String          @map("company_id") @db.Uuid
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId       String          @map("project_id") @db.Uuid
+  project         Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stepId          String?         @map("step_id") @db.Uuid
+  step            ProjectStep?    @relation(fields: [stepId], references: [id], onDelete: SetNull)
+  docTypeId       String?         @map("doc_type_id") @db.Uuid
+  docType         DocType?        @relation(fields: [docTypeId], references: [id], onDelete: SetNull)
+  name            String
+  status          String          @default("OUTSTANDING") // OUTSTANDING | REQUESTED | RECEIVED | NOT_NEEDED
+  requestedFromId String?         @map("requested_from_id") @db.Uuid
+  requestedFrom   User?           @relation("DocRequestedFrom", fields: [requestedFromId], references: [id], onDelete: SetNull)
+  requestedById   String?         @map("requested_by_id") @db.Uuid
+  requestedAt     DateTime?       @map("requested_at")
+  dueOn           DateTime?       @map("due_on") @db.Date
+  fileId          String?         @map("file_id") @db.Uuid
+  file            ProjectDocument? @relation(fields: [fileId], references: [id], onDelete: SetNull)
+  receivedAt      DateTime?       @map("received_at")
+  receivedById    String?         @map("received_by_id") @db.Uuid
+  note            String?
+  createdAt       DateTime        @default(now()) @map("created_at")
+
+  @@index([companyId, projectId])
+  @@index([companyId, requestedFromId, status])
+  @@map("project_doc_items")
+}
+
+/// A follow-up on a paperwork step: what was done and when to chase next.
+model StepFollowUp {
+  id        String      @id @default(uuid()) @db.Uuid
+  companyId String      @map("company_id") @db.Uuid
+  company   Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId String      @map("project_id") @db.Uuid
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  stepId    String      @map("step_id") @db.Uuid
+  step      ProjectStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  userId    String?     @map("user_id") @db.Uuid
+  user      User?       @relation("FollowUpBy", fields: [userId], references: [id], onDelete: SetNull)
+  note      String
+  nextOn    DateTime?   @map("next_on") @db.Date
+  done      Boolean     @default(false) // the next follow-up was made
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  @@index([companyId, nextOn])
+  @@index([stepId])
+  @@map("step_follow_ups")
+}
+
+/// A subsidy scheme (PM Surya Ghar…): how much it pays, how many cases it allows and its step deadlines.
+model SubsidyScheme {
+  id          String    @id @default(uuid()) @db.Uuid
+  companyId   String    @map("company_id") @db.Uuid
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  slabs       Json      @default("[]") // [{ uptoKw, perKw }]: rupees per kW for each band of capacity
+  maxAmount   Decimal?  @map("max_amount") @db.Decimal(14, 2)
+  maxKw       Decimal?  @map("max_kw") @db.Decimal(10, 3) // capacity above this gets no subsidy
+  quotaPeriod String?   @map("quota_period") // month | quarter | year; null = no limit
+  quotaCount  Int?      @map("quota_count") // how many projects may use it in a period
+  stepDays    Json      @default("{}") @map("step_days") // { stepKey: days from project start }
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @map("created_at")
+  projects    Project[]
+
+  @@unique([companyId, name])
+  @@map("subsidy_schemes")
+}
+
+model Vehicle {
+  id        String          @id @default(uuid()) @db.Uuid
+  companyId String          @map("company_id") @db.Uuid
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  number    String // registration number
+  kind      String? // Pickup, Truck, Van…
+  capacityKg Int?           @map("capacity_kg")
+  owned     Boolean         @default(true) // false = hired
+  active    Boolean         @default(true)
+  createdAt DateTime        @default(now()) @map("created_at")
+  routes    DeliveryRoute[]
+
+  @@unique([companyId, number])
+  @@map("vehicles")
+}
+
+model Driver {
+  id        String          @id @default(uuid()) @db.Uuid
+  companyId String          @map("company_id") @db.Uuid
+  company   Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String?
+  licenceNo String?         @map("licence_no")
+  active    Boolean         @default(true)
+  createdAt DateTime        @default(now()) @map("created_at")
+  routes    DeliveryRoute[]
+
+  @@map("drivers")
+}
+
+/// A day's delivery run: one vehicle and driver taking several dispatches to sites in an area.
+model DeliveryRoute {
+  id          String     @id @default(uuid()) @db.Uuid
+  companyId   String     @map("company_id") @db.Uuid
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  number      String
+  date        DateTime   @db.Date
+  regionId    String?    @map("region_id") @db.Uuid
+  region      Region?    @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  district    String?
+  vehicleId   String?    @map("vehicle_id") @db.Uuid
+  vehicle     Vehicle?   @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  driverId    String?    @map("driver_id") @db.Uuid
+  driver      Driver?    @relation(fields: [driverId], references: [id], onDelete: SetNull)
+  status      String     @default("DRAFT") // DRAFT | LOCKED | DISPATCHING | DONE | CANCELLED
+  note        String?
+  createdById String?    @map("created_by_id") @db.Uuid
+  createdAt   DateTime   @default(now()) @map("created_at")
+  dispatches  Dispatch[]
+
+  @@unique([companyId, number])
+  @@index([companyId, date])
+  @@map("delivery_routes")
+}
+
+/// Field people who do not log in: helpers, office assistants, subcontractor crews.
+model FieldStaff {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  phone     String?
+  kind      String // Helper, Technician, Office assistant, Subcontractor…
+  regionId  String?  @map("region_id") @db.Uuid
+  region    Region?  @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  dailyRate Decimal? @map("daily_rate") @db.Decimal(10, 2)
+  notes     String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("field_staff")
 }

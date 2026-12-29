@@ -165,16 +165,43 @@ function ShippingModal({ d, onClose }: { d: Dispatch; onClose: () => void }) {
 function DeliverModal({ d, onClose }: { d: Dispatch; onClose: () => void }) {
   const toast = useToast();
   const refresh = useDispatchRefresh();
+  const [result, setResult] = useState<'delivered' | 'partial' | 'failed'>('delivered');
   const [receivedBy, setReceivedBy] = useState('');
+  const [note, setNote] = useState('');
+  const [short, setShort] = useState<Record<string, string>>({});
   const [file, setFile] = useState<File | null>(null);
+  const shorts = d.lines.map((l) => ({ lineId: l.id, qty: Number(short[l.id]) || 0 })).filter((x) => x.qty > 0);
   const save = useMutation({
-    mutationFn: async () => post(`/inv/dispatches/${d.id}/status`, { to: 'DELIVERED', receivedBy: receivedBy || undefined, proofKey: file ? await uploadDocument(file, 'project') : undefined }),
-    onSuccess: () => { refresh(); toast('ok', 'Delivered'); onClose(); },
+    mutationFn: async () => post(`/inv/dispatches/${d.id}/status`, {
+      to: 'DELIVERED', dropResult: result, short: result === 'partial' ? shorts : undefined, note: note.trim() || undefined,
+      receivedBy: result !== 'failed' ? receivedBy || undefined : undefined, proofKey: file ? await uploadDocument(file, 'project') : undefined,
+    }),
+    onSuccess: () => { refresh(); toast('ok', result === 'delivered' ? 'Delivered' : 'Drop recorded; the shortage is in Stock away'); onClose(); },
   });
+  const ok = result === 'delivered' || (note.trim().length > 0 && (result === 'failed' || shorts.length > 0));
   return (
-    <Modal open title={`${d.number} delivered`} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} onClick={() => save.mutate()}>Mark delivered</Button></>}>
-      <Field label="Received by"><Input value={receivedBy} onChange={(e) => setReceivedBy(e.target.value)} placeholder="Name of the person at the site" /></Field>
-      <Field label="Proof (signed challan or photo)" hint="Optional. PDF or image."><input type="file" accept="image/*,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" /></Field>
+    <Modal open title={`Drop: ${d.number}`} onClose={onClose} footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!ok} onClick={() => save.mutate()}>Save drop</Button></>}>
+      <div className="grid grid-cols-3 gap-2">
+        {([['delivered', 'All delivered'], ['partial', 'Delivered short'], ['failed', 'Could not deliver']] as const).map(([k, l]) => (
+          <button key={k} type="button" onClick={() => setResult(k)} className={cx('rounded-md border px-3 py-2 text-sm', result === k ? (k === 'delivered' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-amber-500 bg-amber-50 text-amber-800') : 'border-slate-300 text-slate-600 hover:bg-slate-50')}>{l}</button>
+        ))}
+      </div>
+      {result === 'partial' && (
+        <table className="w-full text-sm">
+          <thead className="text-xs text-slate-500"><tr><th className="pb-2 text-left font-medium">Item</th><th className="pb-2 text-right font-medium">Sent</th><th className="w-32 pb-2 text-right font-medium">Did not arrive</th></tr></thead>
+          <tbody>{d.lines.map((l) => (
+            <tr key={l.id} className="border-t border-slate-100">
+              <td className="py-2">{l.item.name}</td>
+              <td className="py-2 text-right tabular-nums">{qty(l.qty)} {l.item.unit}</td>
+              <td className="py-2 pl-3"><Input type="number" min={0} max={l.qty} aria-label={`${l.item.name} short`} value={short[l.id] ?? ''} onChange={(e) => setShort({ ...short, [l.id]: e.target.value })} className="text-right" /></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+      {result === 'failed' && <p className="text-sm text-slate-600">Everything on this dispatch is recorded as short. Settle it in Stock away: brought back, sent again or lost.</p>}
+      {result !== 'delivered' && <Field label="What went wrong"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder={result === 'failed' ? 'e.g. Customer not at home, gate locked' : 'e.g. One coil missing from the load'} /></Field>}
+      {result !== 'failed' && <Field label="Received by"><Input value={receivedBy} onChange={(e) => setReceivedBy(e.target.value)} placeholder="Name of the person at the site" /></Field>}
+      {result !== 'failed' && <Field label="Proof (signed challan or photo)" hint="Optional. PDF or image."><input type="file" accept="image/*,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" /></Field>}
       <ErrorText error={save.error} />
     </Modal>
   );

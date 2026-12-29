@@ -2,13 +2,14 @@ import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get,
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { Auth, AuthContext, RequirePermissions } from '../common/auth';
 import { dayKey, todayRange } from '../common/dates';
 import { distanceM, routeKm } from '../common/geo';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { teamUserIds } from '../sales/scope';
+import { autoCloseDays } from '../hr/hr';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 
@@ -46,8 +47,12 @@ class RouteQuery {
   @IsOptional() @IsDateString() date?: string; // YYYY-MM-DD, default today
 }
 
+export const LOCATION_KINDS = ['office', 'warehouse', 'branch', 'site', 'other'];
+
 class LocationDto {
   @IsString() @MinLength(1) @MaxLength(80) name: string;
+  @IsOptional() @IsIn(LOCATION_KINDS) kind?: string;
+  @IsOptional() @nullable() @IsString() @MaxLength(300) address?: string | null;
   @IsLatitude() lat: number;
   @IsLongitude() lng: number;
   @IsInt() @Min(25) @Max(5000) radius: number;
@@ -56,6 +61,9 @@ class LocationDto {
 
 class SettingsDto {
   @nullable() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Use a time like 09:45' }) lateAfter: string | null;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(1) @Max(24) fullDayHours?: number;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.5) @Max(24) halfDayHours?: number;
+  @IsOptional() @nullable() @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Use a time like 21:00' }) autoCloseAt?: string | null;
 }
 
 /** "2026-12-22" as the Date stored in a DATE column. */
@@ -79,6 +87,8 @@ export class AttendanceController {
   today(@Auth() auth: AuthContext) {
     this.checkPlan(auth);
     return this.prisma.tenant(auth.companyId, async (tx) => {
+      const policy = await this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { autoCloseAt: true } });
+      await autoCloseDays(tx, auth.timezone, policy.autoCloseAt, [auth.id]);
       const [day, locations] = await Promise.all([
         tx.attendanceDay.findUnique({ where: { companyId_userId_date: { companyId: auth.companyId, userId: auth.id, date: asDate(dayKey(auth.timezone, new Date())) } }, include: { location: { select: { name: true } } } }),
         tx.workLocation.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
@@ -295,7 +305,7 @@ export class AttendanceController {
   @RequirePermissions('attendance.settings')
   addLocation(@Auth() auth: AuthContext, @Body() dto: LocationDto) {
     return this.prisma.tenant(auth.companyId, (tx) =>
-      tx.workLocation.create({ data: { companyId: auth.companyId, name: dto.name.trim(), lat: dto.lat, lng: dto.lng, radius: dto.radius, active: dto.active ?? true } }),
+      tx.workLocation.create({ data: { companyId: auth.companyId, name: dto.name.trim(), kind: dto.kind ?? 'office', address: dto.address?.trim() || null, lat: dto.lat, lng: dto.lng, radius: dto.radius, active: dto.active ?? true } }),
     );
   }
 
@@ -304,7 +314,7 @@ export class AttendanceController {
   editLocation(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: LocationDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       if (!(await tx.workLocation.count({ where: { id } }))) throw new NotFoundException('Location not found');
-      return tx.workLocation.update({ where: { id }, data: { name: dto.name.trim(), lat: dto.lat, lng: dto.lng, radius: dto.radius, ...(dto.active !== undefined && { active: dto.active }) } });
+      return tx.workLocation.update({ where: { id }, data: { name: dto.name.trim(), ...(dto.kind && { kind: dto.kind }), ...(dto.address !== undefined && { address: dto.address?.trim() || null }), lat: dto.lat, lng: dto.lng, radius: dto.radius, ...(dto.active !== undefined && { active: dto.active }) } });
     });
   }
 
@@ -320,15 +330,23 @@ export class AttendanceController {
 
   @Get('settings')
   async settings(@Auth() auth: AuthContext) {
-    const c = await this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { lateAfter: true } });
-    return c;
+    const c = await this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { lateAfter: true, fullDayHours: true, halfDayHours: true, autoCloseAt: true } });
+    return { ...c, fullDayHours: Number(c.fullDayHours), halfDayHours: Number(c.halfDayHours), locationKinds: LOCATION_KINDS };
   }
 
   @Patch('settings')
   @RequirePermissions('attendance.settings')
   async saveSettings(@Auth() auth: AuthContext, @Body() dto: SettingsDto) {
     // companies is read-only for the tenant role, so this goes through the owner connection, scoped by id.
-    return this.prisma.admin.company.update({ where: { id: auth.companyId }, data: { lateAfter: dto.lateAfter }, select: { lateAfter: true } });
+    const cur = await this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { fullDayHours: true, halfDayHours: true } });
+    const full = dto.fullDayHours ?? Number(cur.fullDayHours), half = dto.halfDayHours ?? Number(cur.halfDayHours);
+    if (half >= full) throw new BadRequestException('A half day must be fewer hours than a full day');
+    const c = await this.prisma.admin.company.update({
+      where: { id: auth.companyId },
+      data: { lateAfter: dto.lateAfter, fullDayHours: full, halfDayHours: half, ...(dto.autoCloseAt !== undefined && { autoCloseAt: dto.autoCloseAt }) },
+      select: { lateAfter: true, fullDayHours: true, halfDayHours: true, autoCloseAt: true },
+    });
+    return { ...c, fullDayHours: Number(c.fullDayHours), halfDayHours: Number(c.halfDayHours) };
   }
 
   // ── helpers ──

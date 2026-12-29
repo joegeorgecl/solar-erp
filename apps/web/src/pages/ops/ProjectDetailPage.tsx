@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { FormsPanel } from '../../components/forms';
 import { ProjectWorkOrders } from './WorkOrders';
+import { fromLocalInput, type Task } from '../../lib/sales';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,10 +15,11 @@ import MaterialsTab from '../inv/MaterialsTab';
 import ServiceTab from '../amc/ServiceTab';
 import { mapLink, openFile, shrinkPhoto, uploadDocument } from '../../lib/field';
 import {
-  dateInput, PAY_MODES, PROJECT_STATUS, rupees, shortDate, todayKey, TRACK_LABEL, useOpsMeta, type Issue, type Payment, type Project, type Step, type Track,
+  dateInput, INDIAN_STATES, INSTALLATION_TYPES, KERALA_DISTRICTS, LOAN_STATUS, PAY_MODES, PROJECT_STATUS, ROOF_TYPES, rupees, shortDate, todayKey, TRACK_LABEL, useOpsMeta, yesNo,
+  type Issue, type Payment, type Project, type Step, type Track,
 } from '../../lib/ops';
 
-type Tab = 'progress' | 'overview' | 'materials' | 'work' | 'service' | 'payments' | 'issues' | 'documents' | 'history';
+type Tab = 'progress' | 'overview' | 'materials' | 'work' | 'tasks' | 'service' | 'payments' | 'issues' | 'documents' | 'history';
 
 /** Photos for steps and issues: shrunk in the browser, stored as project files. */
 export async function uploadProjectPhoto(file: File) {
@@ -58,7 +60,7 @@ export default function ProjectDetailPage() {
   const done = p.steps.filter((s) => s.status !== 'PENDING').length;
   const openIssues = p.issues.filter((i) => i.status === 'OPEN').length;
   const pendingPay = p.payments.filter((x) => x.status === 'PENDING').length;
-  const TABS: [Tab, string, number?][] = [['progress', 'Progress'], ['overview', 'Overview'], ...(invOn ? [['materials', 'Materials'] as [Tab, string]] : []), ['work', 'Work orders'], ['payments', 'Payments', pendingPay], ['issues', 'Issues', openIssues], ['documents', 'Documents'], ...(amcOn ? [['service', 'Service'] as [Tab, string]] : []), ['history', 'History']];
+  const TABS: [Tab, string, number?][] = [['progress', 'Progress'], ['overview', 'Overview'], ...(invOn ? [['materials', 'Materials'] as [Tab, string]] : []), ['work', 'Work orders'], ['tasks', 'Tasks'], ['payments', 'Payments', pendingPay], ['issues', 'Issues', openIssues], ['documents', 'Documents'], ...(amcOn ? [['service', 'Service'] as [Tab, string]] : []), ['history', 'History']];
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
@@ -114,6 +116,7 @@ export default function ProjectDetailPage() {
       {tab === 'materials' && invOn && <MaterialsTab projectId={p.id} />}
       {tab === 'service' && amcOn && <ServiceTab project={p} />}
       {tab === 'work' && <ProjectWorkOrders projectId={p.id} canManage={p.can.manage} open={p.status === 'ACTIVE' || p.status === 'ON_HOLD'} />}
+      {tab === 'tasks' && <ProjectTasks p={p} />}
       {tab === 'payments' && <Payments p={p} />}
       {tab === 'issues' && <Issues p={p} onRaise={() => setDialog('issue')} />}
       {tab === 'documents' && <Documents p={p} />}
@@ -307,33 +310,101 @@ function SkipModal({ p, step, onClose }: { p: Project; step: Step; onClose: () =
 // ── Overview ──
 
 function Overview({ p }: { p: Project }) {
-  const rows: [string, string | null | undefined][] = [
-    ['Phone', p.phone], ['Email', p.email], ['Site address', [p.address, p.city, p.pincode].filter(Boolean).join(', ')], ['Region', p.region?.name],
-    ['Segment', p.segment], ['System', [p.capacityKw ? `${p.capacityKw} kW` : null, p.systemType].filter(Boolean).join(' ')],
-    ['Payment', p.financing === 'loan' ? `Bank loan${p.loanBank ? ` (${p.loanBank})` : ''}` : 'Customer pays'],
-    ['Workflow', p.template?.name], ['Started', shortDate(p.startDate, true)], ['Target date', shortDate(p.targetDate, true)],
-    ['Completed', p.completedAt ? fmtDate(p.completedAt) : null],
-  ];
+  const [locking, setLocking] = useState(false);
+  const kv = (rows: [string, string | null | undefined | false][]) => rows.filter(([, v]) => v !== false) as [string, string | null | undefined][];
+  const customer = kv([
+    ['Phone', p.phone], ['Email', p.email], ['Site address', [p.address, p.city, p.pincode].filter(Boolean).join(', ')],
+    ['District', p.district], ['State', p.state], ['Region', p.region?.name],
+    ['Service updates', p.serviceUpdates == null ? 'Not asked' : p.serviceUpdates ? 'Wants them' : 'Said no'],
+    ['Payment reminders', p.paymentReminders == null ? 'Not asked' : p.paymentReminders ? 'Wants them' : 'Said no'],
+  ]);
+  const site = kv([
+    ['System', [p.capacityKw ? `${p.capacityKw} kW` : null, p.systemType].filter(Boolean).join(' ')], ['Panel capacity (DC)', p.panelCapacityKw ? `${p.panelCapacityKw} kWp` : null],
+    ['Segment', p.segment], ['Installation', p.installationType], ['Roof', p.roofType], ['Floors', p.floors == null ? null : String(p.floors)],
+    ['Shadow-free area', p.shadowFreeArea == null ? null : `${p.shadowFreeArea.toLocaleString('en-IN')} sq ft`], ['Underground cable', yesNo(p.ugCable)],
+    ['Warehouse', null],
+  ]).filter(([k]) => k !== 'Warehouse');
+  const closure = kv([
+    ['Consumer number', p.consumerNumber], ['Phone registered with KSEB', p.ksebPhone], ['Aadhaar', p.aadhaarNumber && fmtAadhaar(p.aadhaarNumber)],
+    ['Ownership change', yesNo(p.ownershipChange)], ['Name change', yesNo(p.nameChange)], ['Connected load change', yesNo(p.loadChange)],
+  ]);
+  const plan = kv([['Workflow', p.template?.name], ['Started', shortDate(p.startDate, true)], ['Target date', shortDate(p.targetDate, true)], ['Completed', p.completedAt ? fmtDate(p.completedAt) : null]]);
+  const Dl = ({ title, rows, action }: { title: string; rows: [string, string | null | undefined][]; action?: React.ReactNode }) => (
+    <Card className="p-5">
+      <div className="mb-3 flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">{title}</h2>{action}</div>
+      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+        {rows.map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="break-words">{v || '—'}</dd></div>)}
+      </dl>
+    </Card>
+  );
   return (
     <div className="grid gap-5 lg:grid-cols-3">
-      <Card className="p-5 lg:col-span-2">
-        <h2 className="mb-3 text-sm font-semibold">Customer and site</h2>
-        <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
-          {rows.map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd>{v || '—'}</dd></div>)}
-        </dl>
-        {p.notes && <div className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{p.notes}</div>}
-      </Card>
-      <Card className="p-5">
-        <h2 className="mb-3 text-sm font-semibold">Money</h2>
+      <div className="space-y-5 lg:col-span-2">
+        <Dl title="Customer" rows={customer} />
+        <Dl title="Site and system" rows={site} action={p.locationLink && <a href={p.locationLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-brand-700 hover:underline"><MapPin className="size-3.5" /> Location link</a>} />
+        <Dl title="Order closure (KSEB)" rows={closure} />
+        <Dl title="Plan" rows={plan} />
+        {p.notes && <Card className="p-5 text-sm text-slate-700"><h2 className="mb-2 text-sm font-semibold">Notes</h2>{p.notes}</Card>}
+      </div>
+      <Card className="h-fit p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">Money</h2>
+          {p.financialLock
+            ? <Badge color="gray"><Lock className="mr-1 inline size-3" />Locked</Badge>
+            : p.can.lock && <button onClick={() => setLocking(true)} className="text-xs text-brand-700 hover:underline">Lock</button>}
+        </div>
+        {p.financialLock && (
+          <p className="mb-3 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+            Accounts locked the contract value{p.financialLockedAt ? ` on ${fmtDate(p.financialLockedAt)}` : ''}. It can't be changed until they unlock it.
+            {p.can.lock && <> <button onClick={() => setLocking(true)} className="text-brand-700 underline">Unlock</button></>}
+          </p>
+        )}
         <dl className="space-y-1.5 text-sm tabular-nums">
           <div className="flex justify-between"><dt className="text-slate-500">Contract value</dt><dd className="font-medium">{rupees(p.finance.value)}</dd></div>
           <div className="flex justify-between"><dt className="text-slate-500">Paid (confirmed)</dt><dd className="text-emerald-700">{rupees(p.finance.paid)}</dd></div>
           {p.finance.pendingConfirm !== 0 && <div className="flex justify-between"><dt className="text-slate-500">Waiting for accounts</dt><dd className="text-amber-700">{rupees(p.finance.pendingConfirm)}</dd></div>}
           <div className="flex justify-between border-t border-slate-200 pt-1.5"><dt className="text-slate-500">Balance</dt><dd className="font-semibold">{rupees(p.finance.balance)}</dd></div>
         </dl>
+        <div className="mt-4 border-t border-slate-100 pt-3 text-sm">
+          <div className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">How the customer pays</div>
+          {p.financing === 'loan' ? (
+            <dl className="space-y-1">
+              <div className="flex justify-between"><dt className="text-slate-500">Bank loan</dt><dd>{p.loanBank || '—'}</dd></div>
+              <div className="flex justify-between"><dt className="text-slate-500">Loan amount</dt><dd className="tabular-nums">{p.loanAmount != null ? rupees(p.loanAmount) : '—'}</dd></div>
+              <div className="flex justify-between"><dt className="text-slate-500">Loan status</dt><dd>{p.loanStatus ? LOAN_STATUS[p.loanStatus] : '—'}</dd></div>
+              {p.loanDisbursedOn && <div className="flex justify-between"><dt className="text-slate-500">Disbursed on</dt><dd>{shortDate(p.loanDisbursedOn, true)}</dd></div>}
+            </dl>
+          ) : <p>Pays from own money</p>}
+        </div>
         <PlanTable p={p} />
       </Card>
+      {locking && <LockModal p={p} onClose={() => setLocking(false)} />}
     </div>
+  );
+}
+
+const fmtAadhaar = (a: string) => (/^\d{12}$/.test(a) ? a.replace(/(\d{4})(\d{4})(\d{4})/, '$1 $2 $3') : a);
+
+function LockModal({ p, onClose }: { p: Project; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useProjectRefresh(p.id);
+  const [reason, setReason] = useState('');
+  const unlocking = p.financialLock;
+  const save = useMutation({
+    mutationFn: () => post(`/ops/projects/${p.id}/financial-lock`, { locked: !unlocking, reason: reason.trim() || undefined }),
+    onSuccess: () => { refresh(); toast('ok', unlocking ? 'Money unlocked' : 'Money locked'); onClose(); },
+  });
+  return (
+    <Modal open title={unlocking ? 'Unlock the money' : 'Lock the money'} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={unlocking && reason.trim().length < 3} onClick={() => save.mutate()}>{unlocking ? 'Unlock' : 'Lock'}</Button></>}>
+      <p className="text-sm text-slate-600">
+        {unlocking
+          ? 'The contract value can be changed again once unlocked. Say why, for the project history.'
+          : `The contract value (${rupees(p.finance.value)}) is frozen once locked, so payment stages stop moving. Only accounts can unlock it.`}
+      </p>
+      {unlocking && <Field label="Why?"><Input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Customer added a battery, value goes up" /></Field>}
+      <ErrorText error={save.error} />
+    </Modal>
   );
 }
 
@@ -355,41 +426,100 @@ function PlanTable({ p }: { p: Project }) {
   );
 }
 
+type YN = '' | 'yes' | 'no';
+const toYN = (v: boolean | null): YN => (v == null ? '' : v ? 'yes' : 'no');
+const fromYN = (v: YN) => (v === '' ? null : v === 'yes');
+const num = (v: string) => (v === '' ? null : Number(v));
+
+function YesNoSelect({ value, onChange, blank = 'Not asked' }: { value: YN; onChange: (v: YN) => void; blank?: string }) {
+  return <Select value={value} onChange={(e) => onChange(e.target.value as YN)}><option value="">{blank}</option><option value="yes">Yes</option><option value="no">No</option></Select>;
+}
+
 function EditProject({ p, onClose }: { p: Project; onClose: () => void }) {
   const { data: meta } = useOpsMeta();
   const toast = useToast();
   const refresh = useProjectRefresh(p.id);
   const [f, setF] = useState({
     name: p.name, phone: p.phone, email: p.email ?? '', address: p.address ?? '', city: p.city ?? '', pincode: p.pincode ?? '', regionId: p.regionId ?? '',
+    state: p.state ?? '', district: p.district ?? '', locationLink: p.locationLink ?? '',
     segment: p.segment ?? '', systemType: p.systemType ?? '', capacityKw: p.capacityKw == null ? '' : String(p.capacityKw), value: String(p.value),
-    financing: p.financing, loanBank: p.loanBank ?? '', managerId: p.managerId ?? '', targetDate: dateInput(p.targetDate), notes: p.notes ?? '',
+    panelCapacityKw: p.panelCapacityKw == null ? '' : String(p.panelCapacityKw), installationType: p.installationType ?? '', roofType: p.roofType ?? '',
+    floors: p.floors == null ? '' : String(p.floors), shadowFreeArea: p.shadowFreeArea == null ? '' : String(p.shadowFreeArea),
+    consumerNumber: p.consumerNumber ?? '', ksebPhone: p.ksebPhone ?? '', aadhaarNumber: p.aadhaarNumber ?? '',
+    financing: p.financing, loanBank: p.loanBank ?? '', loanAmount: p.loanAmount == null ? '' : String(p.loanAmount), loanStatus: p.loanStatus ?? '', loanDisbursedOn: dateInput(p.loanDisbursedOn),
+    managerId: p.managerId ?? '', targetDate: dateInput(p.targetDate), notes: p.notes ?? '',
+  });
+  const [yn, setYn] = useState({
+    ugCable: toYN(p.ugCable), ownershipChange: toYN(p.ownershipChange), nameChange: toYN(p.nameChange), loadChange: toYN(p.loadChange),
+    serviceUpdates: toYN(p.serviceUpdates), paymentReminders: toYN(p.paymentReminders),
   });
   const set = (k: keyof typeof f, v: string) => setF({ ...f, [k]: v });
+  const ynField = (k: keyof typeof yn, label: string, blank?: string) => <Field label={label}><YesNoSelect value={yn[k]} blank={blank} onChange={(v) => setYn({ ...yn, [k]: v })} /></Field>;
+  // Aadhaar is shown masked to people who can't edit; leave it alone unless it was typed again.
+  const aadhaarTouched = f.aadhaarNumber !== (p.aadhaarNumber ?? '');
+  const loan = f.financing === 'loan';
   const save = useMutation({
     mutationFn: () => patch(`/ops/projects/${p.id}`, {
-      ...f, email: f.email || null, address: f.address || null, city: f.city || null, pincode: f.pincode || null, regionId: f.regionId || null,
-      segment: f.segment || null, systemType: f.systemType || null, capacityKw: f.capacityKw === '' ? null : Number(f.capacityKw), value: Number(f.value) || 0,
-      loanBank: f.financing === 'loan' ? f.loanBank || null : null, managerId: f.managerId || null, targetDate: f.targetDate || null, notes: f.notes || null,
+      name: f.name, phone: f.phone, email: f.email || null, address: f.address || null, city: f.city || null, pincode: f.pincode || null, regionId: f.regionId || null,
+      state: f.state.trim() || null, district: f.district.trim() || null, locationLink: f.locationLink.trim() || null,
+      segment: f.segment || null, systemType: f.systemType || null, capacityKw: num(f.capacityKw), panelCapacityKw: num(f.panelCapacityKw),
+      installationType: f.installationType || null, roofType: f.roofType || null, floors: num(f.floors), shadowFreeArea: num(f.shadowFreeArea),
+      consumerNumber: f.consumerNumber.replace(/\D/g, '') || null, ksebPhone: f.ksebPhone.trim() || null,
+      ...(aadhaarTouched && { aadhaarNumber: f.aadhaarNumber.replace(/\s/g, '') || null }),
+      ...(!p.financialLock && { value: Number(f.value) || 0 }),
+      financing: f.financing, loanBank: loan ? f.loanBank || null : null, loanAmount: loan ? num(f.loanAmount) : null,
+      loanStatus: loan ? f.loanStatus || null : null, loanDisbursedOn: loan ? f.loanDisbursedOn || null : null,
+      managerId: f.managerId || null, targetDate: f.targetDate || null, notes: f.notes || null,
+      ...Object.fromEntries(Object.entries(yn).map(([k, v]) => [k, fromYN(v)])),
     }),
     onSuccess: () => { refresh(); toast('ok', 'Project saved'); onClose(); },
   });
+  const H = ({ children }: { children: React.ReactNode }) => <h3 className="col-span-full mt-2 border-t border-slate-100 pt-3 text-xs font-semibold uppercase tracking-wide text-slate-500 first:mt-0 first:border-0 first:pt-0">{children}</h3>;
   return (
     <Modal open wide title="Edit project" onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.name.trim()} onClick={() => save.mutate()}>Save</Button></>}>
+      <datalist id="states">{INDIAN_STATES.map((x) => <option key={x} value={x} />)}</datalist>
+      <datalist id="districts">{KERALA_DISTRICTS.map((x) => <option key={x} value={x} />)}</datalist>
       <div className="grid gap-3 sm:grid-cols-3">
+        <H>Customer</H>
         <div className="sm:col-span-2"><Field label="Customer"><Input value={f.name} onChange={(e) => set('name', e.target.value)} /></Field></div>
         <Field label="Phone"><Input value={f.phone} onChange={(e) => set('phone', e.target.value)} /></Field>
+        <Field label="Email"><Input value={f.email} onChange={(e) => set('email', e.target.value)} /></Field>
+        {ynField('serviceUpdates', 'Wants service updates')}
+        {ynField('paymentReminders', 'Wants payment reminders')}
+        <H>Site</H>
         <div className="sm:col-span-2"><Field label="Site address"><Input value={f.address} onChange={(e) => set('address', e.target.value)} /></Field></div>
         <Field label="City"><Input value={f.city} onChange={(e) => set('city', e.target.value)} /></Field>
-        <Field label="Email"><Input value={f.email} onChange={(e) => set('email', e.target.value)} /></Field>
+        <Field label="District"><Input list="districts" value={f.district} onChange={(e) => set('district', e.target.value)} /></Field>
+        <Field label="State"><Input list="states" value={f.state} onChange={(e) => set('state', e.target.value)} /></Field>
         <Field label="Pincode"><Input value={f.pincode} onChange={(e) => set('pincode', e.target.value)} /></Field>
         <Field label="Region"><Select value={f.regionId} onChange={(e) => set('regionId', e.target.value)}><option value="">None</option>{meta?.regions.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>
+        <div className="sm:col-span-2"><Field label="Location link" hint="Paste the Google Maps link of the site."><Input value={f.locationLink} onChange={(e) => set('locationLink', e.target.value)} placeholder="https://maps.app.goo.gl/…" /></Field></div>
+        <Field label="Installation type"><Select value={f.installationType} onChange={(e) => set('installationType', e.target.value)}><option value="">Not set</option>{INSTALLATION_TYPES.map((x) => <option key={x}>{x}</option>)}</Select></Field>
+        <Field label="Roof type"><Select value={f.roofType} onChange={(e) => set('roofType', e.target.value)}><option value="">Not set</option>{[...new Set([...ROOF_TYPES, ...(f.roofType ? [f.roofType] : [])])].map((x) => <option key={x}>{x}</option>)}</Select></Field>
+        <Field label="Number of floors"><Input type="number" min={0} value={f.floors} onChange={(e) => set('floors', e.target.value)} /></Field>
+        <Field label="Shadow-free area (sq ft)"><Input type="number" min={0} value={f.shadowFreeArea} onChange={(e) => set('shadowFreeArea', e.target.value)} /></Field>
+        {ynField('ugCable', 'Underground cable needed', 'Not known')}
+        <H>System</H>
         <Field label="Segment"><Input value={f.segment} onChange={(e) => set('segment', e.target.value)} /></Field>
         <Field label="System type"><Input value={f.systemType} onChange={(e) => set('systemType', e.target.value)} /></Field>
         <Field label="Capacity (kW)"><Input type="number" value={f.capacityKw} onChange={(e) => set('capacityKw', e.target.value)} /></Field>
-        <Field label="Contract value (₹)" hint="Payment stages are worked out from this."><Input type="number" value={f.value} onChange={(e) => set('value', e.target.value)} /></Field>
+        <Field label="Panel capacity (kWp, DC)"><Input type="number" value={f.panelCapacityKw} onChange={(e) => set('panelCapacityKw', e.target.value)} /></Field>
+        <H>Order closure (KSEB)</H>
+        <Field label="Consumer number"><Input inputMode="numeric" value={f.consumerNumber} onChange={(e) => set('consumerNumber', e.target.value)} /></Field>
+        <Field label="Phone registered with KSEB"><Input value={f.ksebPhone} onChange={(e) => set('ksebPhone', e.target.value)} /></Field>
+        <Field label="Aadhaar number"><Input inputMode="numeric" maxLength={14} value={f.aadhaarNumber} onChange={(e) => set('aadhaarNumber', e.target.value)} /></Field>
+        {ynField('ownershipChange', 'Ownership change needed')}
+        {ynField('nameChange', 'Name change needed')}
+        {ynField('loadChange', 'Connected load change needed')}
+        <H>Money</H>
+        <Field label="Contract value (₹)" hint={p.financialLock ? 'Locked by accounts.' : 'Payment stages are worked out from this.'}><Input type="number" disabled={p.financialLock} value={f.value} onChange={(e) => set('value', e.target.value)} /></Field>
         <Field label="Payment"><Select value={f.financing} onChange={(e) => set('financing', e.target.value)}><option value="cash">Customer pays</option><option value="loan">Bank loan</option></Select></Field>
-        {f.financing === 'loan' && <Field label="Loan bank"><Input value={f.loanBank} onChange={(e) => set('loanBank', e.target.value)} /></Field>}
+        {loan && <Field label="Loan bank"><Input value={f.loanBank} onChange={(e) => set('loanBank', e.target.value)} /></Field>}
+        {loan && <Field label="Loan amount (₹)"><Input type="number" min={0} value={f.loanAmount} onChange={(e) => set('loanAmount', e.target.value)} /></Field>}
+        {loan && <Field label="Loan status"><Select value={f.loanStatus} onChange={(e) => set('loanStatus', e.target.value)}><option value="">Not set</option>{Object.entries(LOAN_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>}
+        {loan && f.loanStatus === 'disbursed' && <Field label="Disbursed on"><Input type="date" value={f.loanDisbursedOn} onChange={(e) => set('loanDisbursedOn', e.target.value)} /></Field>}
+        <H>Plan</H>
         <Field label="Project manager"><Select value={f.managerId} onChange={(e) => set('managerId', e.target.value)}><option value="">Not set</option>{meta?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></Field>
         <Field label="Target date"><Input type="date" value={f.targetDate} onChange={(e) => set('targetDate', e.target.value)} /></Field>
       </div>
@@ -707,6 +837,68 @@ function History({ p }: { p: Project }) {
           </li>
         ))}
       </ol>
+    </Card>
+  );
+}
+
+/** Tasks linked to this project, for anyone on it; adding one links it here. */
+function ProjectTasks({ p }: { p: Project }) {
+  const qc = useQueryClient();
+  const can = useCan();
+  const { data: me } = useMe();
+  const toast = useToast();
+  const { data, isLoading } = useQuery({ queryKey: ['tasks', 'project', p.id], queryFn: () => get<{ items: Task[] }>(`/tasks?projectId=${p.id}`) });
+  const people = useOpsMeta().data?.users ?? [];
+  const [adding, setAdding] = useState(false);
+  const [form, setForm] = useState({ title: '', dueAt: '', assignedToId: '' });
+  const refresh = () => qc.invalidateQueries({ queryKey: ['tasks'] });
+  const add = useMutation({
+    mutationFn: () => post('/tasks', { title: form.title, dueAt: fromLocalInput(form.dueAt), assignedToId: form.assignedToId || undefined, projectId: p.id }),
+    onSuccess: () => { refresh(); setAdding(false); toast('ok', 'Task added'); },
+  });
+  const toggle = useMutation({ mutationFn: (t: Task) => patch(`/tasks/${t.id}`, { status: t.status === 'OPEN' ? 'DONE' : 'OPEN' }), onSuccess: refresh });
+  if (isLoading || !data) return <Spinner />;
+  const now = new Date();
+  return (
+    <Card className="divide-y divide-slate-100">
+      <div className="flex items-center justify-between gap-3 px-4 py-3">
+        <p className="text-sm text-slate-600">To-dos for this project that aren't workflow steps: a call to make, a part to chase.</p>
+        <Button onClick={() => { add.reset(); setForm({ title: '', dueAt: '', assignedToId: '' }); setAdding(true); }}><Plus className="size-4" /> Add task</Button>
+      </div>
+      {!data.items.length && <p className="p-8 text-center text-sm text-slate-500">No tasks on this project.</p>}
+      {data.items.map((t) => {
+        const mine = t.assignedTo.id === me?.id || t.createdBy?.id === me?.id;
+        const late = t.status === 'OPEN' && t.dueAt && new Date(t.dueAt) < now;
+        return (
+          <div key={t.id} className="flex items-start gap-3 px-4 py-3">
+            <button disabled={!mine} onClick={() => toggle.mutate(t)} className="mt-0.5 text-slate-400 hover:text-brand-600 disabled:cursor-default disabled:hover:text-slate-400" title={mine ? (t.status === 'OPEN' ? 'Mark done' : 'Reopen') : 'Only the person it is for, or who made it, can tick it'}>
+              {t.status === 'DONE' ? <CheckCircle2 className="size-5 text-emerald-600" /> : <Circle className="size-5" />}
+            </button>
+            <div className="min-w-0 flex-1">
+              <div className={cx('font-medium', t.status === 'DONE' && 'text-slate-400 line-through')}>{t.title}</div>
+              <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-slate-500">
+                <span>For {t.assignedTo.name}</span>
+                {t.dueAt && <span className={cx(late && 'font-medium text-red-600')}>Due {fmtDate(t.dueAt)}</span>}
+                {t.createdBy && <span>Added by {t.createdBy.name}</span>}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+      <Modal open={adding} title="Add task" onClose={() => setAdding(false)}
+        footer={<><Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button><Button disabled={!form.title.trim()} loading={add.isPending} onClick={() => add.mutate()}>Add task</Button></>}>
+        <Field label="What needs doing?"><Input autoFocus value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
+        <Field label="Due"><Input type="datetime-local" value={form.dueAt} onChange={(e) => setForm({ ...form, dueAt: e.target.value })} /></Field>
+        {can('tasks.assign') && (
+          <Field label="For">
+            <Select value={form.assignedToId} onChange={(e) => setForm({ ...form, assignedToId: e.target.value })}>
+              <option value="">Me</option>
+              {people.filter((u) => u.id !== me?.id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </Select>
+          </Field>
+        )}
+        <ErrorText error={add.error} />
+      </Modal>
     </Card>
   );
 }

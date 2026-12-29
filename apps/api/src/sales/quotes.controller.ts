@@ -15,6 +15,7 @@ import { currentBook } from './products.controller';
 import { assertCanMoveTo } from './closing';
 import { winLead } from './orders.controller';
 import { leadScope } from './scope';
+import { quotaUse } from '../docs/subsidy';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 const VIEW = ['leads.view_all', 'leads.view_team', 'leads.view_own'];
@@ -36,6 +37,10 @@ class QuoteFields {
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) discountPct: number;
   @IsOptional() @nullable() @IsString() @MaxLength(4000) notes?: string | null;
   @IsOptional() @nullable() @IsString() @MaxLength(8000) terms?: string | null;
+  /** Proposal figures: expected generation a day, KSEB fees and the subsidy the customer should get back. */
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100000) unitsPerDay?: number | null;
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) ksebCharges?: number | null;
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) subsidyAmount?: number | null;
   @IsArray() @ArrayNotEmpty({ message: 'Add at least one item' }) @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => ItemDto) items: ItemDto[];
 }
 
@@ -149,7 +154,7 @@ export class QuotesController {
       });
       const company = await tx.company.findUniqueOrThrow({
         where: { id: auth.companyId },
-        select: { name: true, code: true, email: true, phone: true, address: true, gstin: true },
+        select: { name: true, code: true, email: true, phone: true, address: true, gstin: true, proposalSettings: true },
       });
       const limit = await this.discountLimit(tx, auth);
       return plain({ ...full, company, myLimit: limit, canChange: this.canChange(auth, quote), canEdit: this.canChange(auth, quote) && EDITABLE.includes(quote.status) });
@@ -303,7 +308,7 @@ export class QuotesController {
         data: {
           companyId: auth.companyId, number, leadId: src.leadId, createdById: auth.id,
           title: src.title, discountPct: src.discountPct, subtotal: src.subtotal, discountAmount: src.discountAmount, taxTotal: src.taxTotal, total: src.total,
-          capacityKw: src.capacityKw,
+          capacityKw: src.capacityKw, unitsPerDay: src.unitsPerDay, ksebCharges: src.ksebCharges, subsidyAmount: src.subsidyAmount,
           approvalRequired:
             src.discountPct.toNumber() > limit ||
             (!auth.permissions.has('quotes.approve') &&
@@ -389,6 +394,10 @@ export class QuotesController {
       notes: dto.notes?.trim() || null,
       approvalRequired: dto.discountPct > limit || (belowFloor.length > 0 && !auth.permissions.has('quotes.approve')),
       capacityKw,
+      // Left out: about 4 units a day for each kW, a fair figure for Indian rooftops.
+      unitsPerDay: dto.unitsPerDay !== undefined ? dto.unitsPerDay : capacityKw != null ? Math.round(capacityKw * 4 * 100) / 100 : null,
+      ksebCharges: dto.ksebCharges ?? null,
+      subsidyAmount: dto.subsidyAmount ?? null,
       ...computeTotals(dto.items, dto.discountPct),
       items: { create: this.items(lines, auth.companyId) },
     };
@@ -417,7 +426,13 @@ export class QuotesController {
 }
 
 /** Which kinds of request a person may decide. */
-const DECIDES: Record<string, string> = { QUOTE_DISCOUNT: 'quotes.approve', ORDER_CLOSURE: 'orders.approve' };
+const DECIDES: Record<string, string> = { QUOTE_DISCOUNT: 'quotes.approve', ORDER_CLOSURE: 'orders.approve', SUBSIDY_ROOM: 'orders.approve' };
+
+class SubsidyRoomDto {
+  @IsUUID() leadId: string;
+  @IsUUID() schemeId: string;
+  @IsString() @MinLength(3) @MaxLength(500) note: string;
+}
 const decidable = (auth: AuthContext) => Object.keys(DECIDES).filter((t) => auth.permissions.has(DECIDES[t]));
 
 @RequireModule('sales')
@@ -452,6 +467,39 @@ export class ApprovalsController {
   }
 
   /** Number of requests waiting, for the badge in the menu. */
+  /** Subsidy schemes with this period's places, so sales can see whether a customer still fits. */
+  @Get('subsidy-schemes')
+  subsidySchemes(@Auth() auth: AuthContext) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const rows = await tx.subsidyScheme.findMany({ where: { active: true }, orderBy: { name: 'asc' } });
+      const out = [];
+      for (const s of rows) out.push({ id: s.id, name: s.name, slabs: s.slabs, maxAmount: s.maxAmount, maxKw: s.maxKw, quota: await quotaUse(tx, s) });
+      return plain(out);
+    });
+  }
+
+  /** Ask for one more place on a scheme whose places for the period are used up. */
+  @Post('subsidy-room')
+  subsidyRoom(@Auth() auth: AuthContext, @Body() dto: SubsidyRoomDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const lead = await tx.lead.findFirst({ where: { AND: [await leadScope(tx, auth), { id: dto.leadId }] } });
+      if (!lead) throw new NotFoundException('Lead not found');
+      const s = await tx.subsidyScheme.findFirst({ where: { id: dto.schemeId, active: true } });
+      if (!s) throw new BadRequestException('Pick an active subsidy scheme');
+      const use = await quotaUse(tx, s);
+      if (!use.full) throw new BadRequestException(`${s.name} still has room (${use.used ?? 0} of ${use.limit ?? 'no limit'} used); no approval is needed`);
+      if (await tx.approvalRequest.findFirst({ where: { type: 'SUBSIDY_ROOM', leadId: lead.id, status: { in: ['PENDING', 'APPROVED'] }, data: { path: ['schemeId'], equals: s.id } } })) {
+        throw new BadRequestException('This lead already has a request for this scheme');
+      }
+      const req = await tx.approvalRequest.create({
+        data: { companyId: auth.companyId, type: 'SUBSIDY_ROOM', leadId: lead.id, requestedById: auth.id, note: dto.note.trim(), data: { schemeId: s.id, scheme: s.name, used: use.used, limit: use.limit } },
+      });
+      await tx.leadActivity.create({ data: { companyId: auth.companyId, leadId: lead.id, userId: auth.id, type: 'QUOTE', remark: `Asked for subsidy room on ${s.name}: ${dto.note.trim()}`, data: { event: 'subsidy_room', approvalId: req.id } } });
+      await notify(tx, auth.companyId, auth.id, await usersWithPermission(tx, 'orders.approve'), { kind: 'approval', title: `Subsidy room: ${lead.code} ${lead.name}`, body: `${s.name} is full (${use.used}/${use.limit}). ${dto.note.trim()}`, link: '/sales/approvals' });
+      return req;
+    });
+  }
+
   @Get('count')
   @RequirePermissions('quotes.approve', 'orders.approve')
   count(@Auth() auth: AuthContext) {
@@ -485,6 +533,12 @@ export class ApprovalsController {
         });
         await notify(tx, auth.companyId, auth.id, [req.requestedById, req.lead.assignedToId], {
           kind: 'approval_decided', title: `Order closure ${verdict}: ${req.lead.code} ${req.lead.name}`, body: note ? `${auth.name}: ${note}` : `By ${auth.name}`, link: `/sales/leads/${req.lead.id}`,
+        });
+      } else if (req.type === 'SUBSIDY_ROOM' && req.lead) {
+        const d = req.data as { scheme?: string };
+        await tx.leadActivity.create({ data: { companyId: auth.companyId, leadId: req.lead.id, userId: auth.id, type: 'QUOTE', remark: `Subsidy room on ${d.scheme ?? 'the scheme'} ${verdict}${note ? `: ${note}` : ''}`, data: { event: `subsidy_room_${verdict}`, approvalId: id } } });
+        await notify(tx, auth.companyId, auth.id, [req.requestedById, req.lead.assignedToId], {
+          kind: 'approval_decided', title: `Subsidy room ${verdict}: ${req.lead.code} ${req.lead.name}`, body: note ? `${auth.name}: ${note}` : `By ${auth.name}`, link: `/sales/leads/${req.lead.id}`,
         });
       } else if (req.quote) {
         await tx.quote.update({

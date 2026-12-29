@@ -45,7 +45,25 @@ export interface AttendanceDay {
   note: string | null;
 }
 
-export interface WorkLocation { id: string; name: string; lat: number; lng: number; radius: number; active: boolean }
+export interface WorkLocation { id: string; name: string; kind: string; address: string | null; lat: number; lng: number; radius: number; active: boolean }
+
+export const LOCATION_KIND: Record<string, string> = { office: 'Office', warehouse: 'Warehouse', branch: 'Branch', site: 'Project site', other: 'Other' };
+
+/**
+ * Reads a position from what people paste: "10.0159, 76.3419", a Google Maps link (…/@10.0159,76.3419,17z,
+ * …?q=10.0159,76.3419, …!3d10.0159!4d76.3419) or an Apple/OSM link with lat/lon parameters. Short links (maps.app.goo.gl) carry no position.
+ */
+export function parseLatLng(text: string): { lat: number; lng: number } | null {
+  const t = decodeURIComponent(text.trim());
+  const patterns = [/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/, /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/, /[?&](?:q|query|ll|destination|center)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/, /[?&#]mlat=(-?\d+(?:\.\d+)?).*?[&]mlon=(-?\d+(?:\.\d+)?)/, /^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/];
+  for (const p of patterns) {
+    const m = t.match(p);
+    if (!m) continue;
+    const lat = Number(m[1]), lng = Number(m[2]);
+    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+  }
+  return null;
+}
 
 export interface Today {
   day: AttendanceDay | null;

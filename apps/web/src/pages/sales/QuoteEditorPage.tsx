@@ -33,6 +33,7 @@ export default function QuoteEditorPage() {
   const [discount, setDiscount] = useState('0');
   const [notes, setNotes] = useState('');
   const [terms, setTerms] = useState('');
+  const [fig, setFig] = useState({ unitsPerDay: '', ksebCharges: '', subsidyAmount: '' });
   const [lines, setLines] = useState<Line[]>([]);
   const loaded = useRef(false);
 
@@ -47,6 +48,7 @@ export default function QuoteEditorPage() {
       setDiscount(String(q.discountPct));
       setNotes(q.notes ?? '');
       setTerms(q.terms ?? '');
+      setFig({ unitsPerDay: q.unitsPerDay == null ? '' : String(q.unitsPerDay), ksebCharges: q.ksebCharges == null ? '' : String(q.ksebCharges), subsidyAmount: q.subsidyAmount == null ? '' : String(q.subsidyAmount) });
       setLines(q.items.map(toLine));
       loaded.current = true;
     } else if (!editing && settings.data) {
@@ -94,6 +96,10 @@ export default function QuoteEditorPage() {
         discountPct: Math.round(d * 100) / 100,
         notes: notes.trim() || null,
         terms: terms.trim() || null,
+        // Units a day left blank: the server uses about 4 a day per kW.
+        ...(fig.unitsPerDay.trim() !== '' && { unitsPerDay: Number(fig.unitsPerDay) }),
+        ksebCharges: fig.ksebCharges.trim() === '' ? null : Number(fig.ksebCharges),
+        subsidyAmount: fig.subsidyAmount.trim() === '' ? null : Number(fig.subsidyAmount),
         items: lines.map((l, i) => ({
           productId: l.productId, name: l.name.trim(), description: l.description?.trim() || null, hsn: l.hsn?.trim() || null,
           qty: Math.round(parsed[i].qty * 1000) / 1000, unit: l.unit.trim() || 'Nos', unitPrice: Math.round(parsed[i].unitPrice * 100) / 100, taxRate: parsed[i].taxRate,
@@ -212,6 +218,28 @@ export default function QuoteEditorPage() {
             </tbody>
           </table>
         </div>
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="mb-3 text-sm font-semibold">Proposal figures</h2>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Units a day (kWh)" hint={kw > 0 ? `Left blank: about ${Math.round(kw * 4 * 10) / 10} (4 a day per kW)` : 'Expected generation'}>
+            <Input type="number" min={0} step="0.1" value={fig.unitsPerDay} onChange={(e) => setFig({ ...fig, unitsPerDay: e.target.value })} />
+          </Field>
+          <Field label="KSEB charges (₹)" hint="Fees paid to KSEB, shown apart"><Input type="number" min={0} value={fig.ksebCharges} onChange={(e) => setFig({ ...fig, ksebCharges: e.target.value })} /></Field>
+          <Field label="Expected subsidy (₹)" hint="Shows the cost after subsidy"><Input type="number" min={0} value={fig.subsidyAmount} onChange={(e) => setFig({ ...fig, subsidyAmount: e.target.value })} /></Field>
+        </div>
+        {(() => {
+          const day = fig.unitsPerDay !== '' ? Number(fig.unitsPerDay) : kw > 0 ? kw * 4 : 0;
+          const before = totals.total + (Number(fig.ksebCharges) || 0);
+          const sub = Number(fig.subsidyAmount) || 0;
+          return (
+            <p className="mt-3 text-sm text-slate-600">
+              {day > 0 && <>About <b>{Math.round(day * 30).toLocaleString('en-IN')}</b> units a month, <b>{Math.round(day * 365).toLocaleString('en-IN')}</b> a year. </>}
+              {sub > 0 && <>Cost after subsidy: <b>{money(before - sub)}</b>.</>}
+            </p>
+          );
+        })()}
       </Card>
 
       <Card className="grid gap-4 p-5 sm:grid-cols-2">

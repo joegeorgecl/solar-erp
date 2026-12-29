@@ -30,6 +30,7 @@ export default function LeadDetailPage() {
   const { data: meta } = useSalesMeta();
   const lead = useQuery({ queryKey: ['lead', id], queryFn: () => get<LeadDetail>(`/sales/leads/${id}`) });
   const [editing, setEditing] = useState<number | null>(null); // the form step to open at
+  const [askingRoom, setAskingRoom] = useState(false);
   const [tab, setTab] = useState<'overview' | 'tools' | 'activity' | 'team'>('overview');
   const [startingProject, setStartingProject] = useState(false);
   const [lostFor, setLostFor] = useState<string | null>(null);
@@ -47,8 +48,8 @@ export default function LeadDetailPage() {
     onError: (e) => toast('err', (e as Error).message),
   });
   const assign = useMutation({
-    mutationFn: (assignedToId: string | null) => post(`/sales/leads/${id}/assign`, { assignedToId }),
-    onSuccess: () => { refresh(); toast('ok', 'Lead reassigned'); },
+    mutationFn: (b: { assignedToId: string | null; role?: 'executive' | 'telecaller' | 'manager' }) => post(`/sales/leads/${id}/assign`, b),
+    onSuccess: () => { refresh(); toast('ok', 'Saved'); },
     onError: (e) => toast('err', (e as Error).message),
   });
   const remove = useMutation({
@@ -86,6 +87,7 @@ export default function LeadDetailPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           {can('leads.edit') && l.stage.kind === 'OPEN' && !l.closurePending && <Button onClick={() => setClosing(true)}><Handshake className="size-4" /> Close order</Button>}
+          {can('leads.edit') && l.stage.kind !== 'LOST' && <Button variant="secondary" title="Ask for a place on a subsidy scheme whose places are used up" onClick={() => setAskingRoom(true)}>Subsidy room</Button>}
           <Button variant="secondary" onClick={() => startCall(l)}><Phone className="size-4" /> Call</Button>
           <a href={waLink(l.phone)} target="_blank" rel="noreferrer"><Button variant="secondary"><MessageCircle className="size-4" /> WhatsApp</Button></a>
           {can('leads.edit') && <Button variant="secondary" onClick={() => setEditing(0)}><PencilLine className="size-4" /> Edit</Button>}
@@ -165,12 +167,12 @@ export default function LeadDetailPage() {
               <dl className="space-y-3 text-sm">
                 <Row icon={Phone} label="Phone">{l.phone}{l.altPhone && <span className="text-slate-500"> · {l.altPhone}</span>}</Row>
                 {l.email && <Row icon={Mail} label="Email"><a className="text-brand-700 hover:underline" href={`mailto:${l.email}`}>{l.email}</a></Row>}
-                <Row icon={MapPin} label="Location">{[l.address, l.city, l.pincode].filter(Boolean).join(', ') || '—'}{l.region && <span className="text-slate-500"> · {l.region.name}</span>}</Row>
+                <Row icon={MapPin} label="Location">{[l.address, l.city, l.district, l.state, l.pincode].filter(Boolean).join(', ') || '—'}{l.region && <span className="text-slate-500"> · {l.region.name}</span>}</Row>
                 <Row icon={Zap} label="KSEB consumer number">
                   {l.consumerNumber ? <div className="flex flex-wrap items-center gap-2"><span className="font-mono">{l.consumerNumber}</span><SectionBox value={l.consumerNumber} compact /></div> : <span className="text-slate-400">Not added yet</span>}
                 </Row>
                 <Row icon={Sparkles} label="Requirement">{l.requirement || '—'}</Row>
-                <Grid items={[['Source', l.source?.name], ['Est. value', l.estimatedValue != null ? inr(l.estimatedValue) : null], ['Assigned to', l.assignedTo?.name ?? 'Unassigned'], ['Last activity', l.lastActivityAt ? fmtDate(l.lastActivityAt) : null]]} />
+                <Grid items={[['Source', l.source?.name], ['Est. value', l.estimatedValue != null ? inr(l.estimatedValue) : null], ['Sales executive', l.assignedTo?.name ?? 'Unassigned'], ['Telecaller', l.telecaller?.name ?? '—'], ['Manager', l.manager?.name ?? '—'], ['Last activity', l.lastActivityAt ? fmtDate(l.lastActivityAt) : null]]} />
                 {l.lostReason && <Row icon={AlertTriangle} label="Lost reason">{l.lostReason}</Row>}
               </dl>
             </Card>
@@ -198,18 +200,22 @@ export default function LeadDetailPage() {
       {tab === 'team' && (
         <div className="grid gap-6 lg:grid-cols-2">
           <Card className="p-5">
-            <h2 className="mb-3 font-semibold">Owner & follow-up</h2>
-            <Field label="Assigned to">
-              {can('leads.assign') ? (
-                <Select value={l.assignedToId ?? ''} onChange={(e) => assign.mutate(e.target.value || null)} disabled={assign.isPending}>
-                  <option value="">Unassigned</option>
-                  {meta.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-                  {l.assignedTo && !meta.users.some((u) => u.id === l.assignedToId) && <option value={l.assignedToId!}>{l.assignedTo.name} (deactivated)</option>}
-                </Select>
-              ) : (
-                <div className="flex items-center gap-2 text-sm"><UserRound className="size-4 text-slate-400" />{l.assignedTo?.name ?? 'Unassigned'}</div>
-              )}
-            </Field>
+            <h2 className="mb-3 font-semibold">People & follow-up</h2>
+            <div className="space-y-3">
+              {([['executive', 'Sales executive', l.assignedToId, l.assignedTo], ['telecaller', 'Telecaller', l.telecallerId, l.telecaller], ['manager', 'Manager', l.managerId, l.manager]] as const).map(([role, label, uid, who]) => (
+                <Field key={role} label={label}>
+                  {can('leads.assign') ? (
+                    <Select value={uid ?? ''} onChange={(e) => assign.mutate({ assignedToId: e.target.value || null, role })} disabled={assign.isPending}>
+                      <option value="">{role === 'executive' ? 'Unassigned' : 'Nobody'}</option>
+                      {meta.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                      {who && !meta.users.some((u) => u.id === uid) && <option value={uid!}>{who.name} (deactivated)</option>}
+                    </Select>
+                  ) : (
+                    <div className="flex items-center gap-2 text-sm"><UserRound className="size-4 text-slate-400" />{who?.name ?? '—'}</div>
+                  )}
+                </Field>
+              ))}
+            </div>
             <div className="mt-4 text-sm">
               <div className="mb-1 font-medium text-slate-700">Next follow-up</div>
               {fu ? <Badge color={fu.tone}>{fu.text}</Badge> : <span className="text-slate-500">None set. Set one when you log a call.</span>}
@@ -222,6 +228,7 @@ export default function LeadDetailPage() {
 
       {editing !== null && <LeadForm lead={l} startStep={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('ok', 'Lead updated'); }} />}
 
+      {askingRoom && <SubsidyRoomModal lead={l} onClose={() => setAskingRoom(false)} />}
       {closing && <CloseOrderModal lead={l} onClose={() => setClosing(false)} onDone={refresh} />}
       <Modal open={!!lostFor} title="Why was this lead lost?" onClose={() => setLostFor(null)}
         footer={<><Button variant="secondary" onClick={() => setLostFor(null)}>Cancel</Button><Button loading={stage.isPending} onClick={() => stage.mutate({ stageId: lostFor!, lostReason: lostReason || undefined })}>Mark as lost</Button></>}>
@@ -343,7 +350,7 @@ const ACT: Record<Activity['type'], { icon: typeof Phone; color: string; label: 
 function describe(a: Activity) {
   const d = a.data ?? {};
   if (a.type === 'STAGE') return <>Moved from <b>{d.from}</b> to <b>{d.to}</b>{d.lostReason && <> · reason: {d.lostReason}</>}</>;
-  if (a.type === 'ASSIGN') return <>Assigned to <b>{d.to}</b>{d.auto && ' automatically'}{d.bulk && ' (bulk)'}</>;
+  if (a.type === 'ASSIGN') return <>{d.role ? <>{d.role} set to</> : <>Assigned to</>} <b>{d.to}</b>{d.auto && ' automatically'}{d.bulk && ' (bulk)'}</>;
   if (a.type === 'EDIT') return <>Changed {(d.fields ?? []).map((f: string) => (f === 'custom' ? 'more details' : f)).join(', ')}</>;
   if (a.type === 'QUOTE') return d.quoteId && d.event !== 'deleted' ? <Link to={`/sales/quotes/${d.quoteId}`} className="hover:underline">{a.remark}</Link> : a.remark;
   if (a.type === 'CREATED') return d.imported ? 'Imported from a file' : 'Lead created';
@@ -828,9 +835,17 @@ function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose:
   const usable = lead.quotes.filter((q) => q.status === 'APPROVED' || q.status === 'SENT' || q.status === 'ACCEPTED');
   const [quoteId, setQuoteId] = useState(usable.find((q) => q.status === 'ACCEPTED')?.id ?? usable[0]?.id ?? '');
   const [note, setNote] = useState('');
+  // The KSEB checklist: it goes onto the project made from this order.
+  const [kseb, setKseb] = useState({ ksebPhone: '', aadhaarNumber: '', ownershipChange: '', nameChange: '', loadChange: '' });
+  const yn = (v: string) => (v === '' ? null : v === 'yes');
+  const aadhaar = kseb.aadhaarNumber.replace(/\s/g, '');
+  const aadhaarBad = aadhaar !== '' && !/^\d{12}$/.test(aadhaar);
   const missing = (meta?.documents ?? []).filter((d) => d.required && !lead.documents.some((x) => x.name === d.name));
   const close = useMutation({
-    mutationFn: () => post<{ pending: boolean }>(`/sales/leads/${lead.id}/close-order`, { quoteId: quoteId || undefined, documents: [], note: note.trim() || undefined }),
+    mutationFn: () => post<{ pending: boolean }>(`/sales/leads/${lead.id}/close-order`, {
+      quoteId: quoteId || undefined, documents: [], note: note.trim() || undefined,
+      closure: { ksebPhone: kseb.ksebPhone.trim() || null, aadhaarNumber: aadhaar || null, ownershipChange: yn(kseb.ownershipChange), nameChange: yn(kseb.nameChange), loadChange: yn(kseb.loadChange) },
+    }),
     onSuccess: (r) => {
       toast('ok', r.pending ? 'Sent for approval' : 'Order closed. The lead is won.');
       ['quotes', 'quote', 'approvals', 'approvals-count', 'targets', 'incentives'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
@@ -841,7 +856,7 @@ function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose:
 
   return (
     <Modal open wide title="Close the order" onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={close.isPending} disabled={!settings.data || missing.length > 0} onClick={() => close.mutate()}>{settings.data?.closureApproval ? 'Send for approval' : 'Close order'}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={close.isPending} disabled={!settings.data || missing.length > 0 || aadhaarBad} onClick={() => close.mutate()}>{settings.data?.closureApproval ? 'Send for approval' : 'Close order'}</Button></>}>
       {!settings.data ? <Spinner /> : (
         <>
           <p className="text-sm text-slate-600">{settings.data.closureApproval ? 'An approver checks the documents; the lead becomes won when they approve.' : 'The lead becomes won straight away.'} The quote's total and kW count towards targets and incentives, and the customer gets a customer code.</p>
@@ -854,6 +869,19 @@ function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose:
           <div>
             <div className="mb-1.5 text-sm font-medium text-slate-700">Documents</div>
             <DocumentsList lead={lead} />
+          </div>
+          <div>
+            <div className="mb-1.5 text-sm font-medium text-slate-700">KSEB checklist <span className="font-normal text-slate-500">(goes onto the project)</span></div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Phone registered with KSEB"><Input value={kseb.ksebPhone} onChange={(e) => setKseb({ ...kseb, ksebPhone: e.target.value })} /></Field>
+              <Field label="Aadhaar number" hint={aadhaarBad ? 'Aadhaar is 12 digits' : undefined}><Input inputMode="numeric" maxLength={14} value={kseb.aadhaarNumber} onChange={(e) => setKseb({ ...kseb, aadhaarNumber: e.target.value })} /></Field>
+              <div />
+              {([['ownershipChange', 'Ownership change needed?'], ['nameChange', 'Name change needed?'], ['loadChange', 'Connected load change needed?']] as const).map(([k, label]) => (
+                <Field key={k} label={label}>
+                  <Select value={kseb[k]} onChange={(e) => setKseb({ ...kseb, [k]: e.target.value })}><option value="">Not asked</option><option value="yes">Yes</option><option value="no">No</option></Select>
+                </Field>
+              ))}
+            </div>
           </div>
           <Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Payment terms, install date, anything the approver should know" /></Field>
           {missing.length > 0 && <p className="text-sm text-amber-800">Still to upload: {missing.map((m) => m.name).join(', ')}</p>}
@@ -886,5 +914,39 @@ function SurveyForms({ leadId }: { leadId: string }) {
       </ul>
       {viewing && <FormViewModal response={viewing} onClose={() => setViewing(null)} />}
     </Card>
+  );
+}
+
+type SchemeRoom = { id: string; name: string; quota: { limit: number | null; used: number | null; full: boolean } };
+
+/** Ask an approver for one more place on a subsidy scheme whose places for this period are used up. */
+function SubsidyRoomModal({ lead, onClose }: { lead: LeadDetail; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { data } = useQuery({ queryKey: ['subsidy-room-schemes'], queryFn: () => get<SchemeRoom[]>('/sales/approvals/subsidy-schemes') });
+  const [schemeId, setSchemeId] = useState('');
+  const [note, setNote] = useState('');
+  const s = data?.find((x) => x.id === schemeId);
+  const ask = useMutation({
+    mutationFn: () => post('/sales/approvals/subsidy-room', { leadId: lead.id, schemeId, note: note.trim() }),
+    onSuccess: () => { toast('ok', 'Sent for approval'); ['lead', 'approvals', 'approvals-count'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); onClose(); },
+  });
+  return (
+    <Modal open title="Ask for subsidy room" onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={ask.isPending} disabled={!s?.quota.full || note.trim().length < 3} onClick={() => ask.mutate()}>Send for approval</Button></>}>
+      {!data ? <Spinner /> : !data.length ? <p className="text-sm text-slate-500">No subsidy schemes are set up. Add them under Documentation → Settings.</p> : (
+        <>
+          <Field label="Scheme">
+            <Select value={schemeId} onChange={(e) => setSchemeId(e.target.value)}>
+              <option value="">Pick a scheme</option>
+              {data.map((x) => <option key={x.id} value={x.id}>{x.name}{x.quota.limit != null ? ` — ${x.quota.used} of ${x.quota.limit} used${x.quota.full ? ' (full)' : ''}` : ' — no limit'}</option>)}
+            </Select>
+          </Field>
+          {s && !s.quota.full && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{s.name} still has places this period; no approval is needed.</p>}
+          {s?.quota.full && <Field label="Why should this customer get a place?"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Advance paid; customer won't go ahead without subsidy" autoFocus /></Field>}
+        </>
+      )}
+      <ErrorText error={ask.error} />
+    </Modal>
   );
 }

@@ -157,7 +157,7 @@ export function InvSettingsPage() {
             <tr key={w.id} className={cx(!w.active && 'text-slate-400')}>
               <td className="px-4 py-3 font-mono text-xs">{w.code}</td>
               <td className="px-4 py-3 font-medium">{w.name}{w.isDefault && <span className="ml-2 inline-flex items-center gap-1 text-xs font-normal text-amber-700"><Star className="size-3" /> Default</span>}</td>
-              <td className="px-4 py-3">{[w.address, w.city].filter(Boolean).join(', ') || '—'}</td>
+              <td className="px-4 py-3">{w.kind === 'person' ? <span className="text-brand-700">Field stock · {w.holder?.name ?? '—'}</span> : [w.address, w.city].filter(Boolean).join(', ') || '—'}</td>
               <td className="px-4 py-3">{w.active ? <Badge color="green">Open</Badge> : <Badge>Closed</Badge>}</td>
               <td className="px-4 py-3 text-right"><button onClick={() => setEditing(w)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label={`Edit ${w.name}`}><Pencil className="size-4" /></button></td>
             </tr>
@@ -173,22 +173,27 @@ export function InvSettingsPage() {
 function WarehouseModal({ w, onClose }: { w: Warehouse | null; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const [f, setF] = useState({ code: w?.code ?? '', name: w?.name ?? '', address: w?.address ?? '', city: w?.city ?? '', isDefault: w?.isDefault ?? false, active: w?.active ?? true });
+  const [f, setF] = useState({ code: w?.code ?? '', name: w?.name ?? '', address: w?.address ?? '', city: w?.city ?? '', isDefault: w?.isDefault ?? false, active: w?.active ?? true, kind: w?.kind ?? 'warehouse', holderId: w?.holderId ?? '' });
+  const { data: meta } = useInvMeta();
   const set = (k: 'code' | 'name' | 'address' | 'city') => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const save = useMutation({
-    mutationFn: () => { const b = { ...f, address: f.address || null, city: f.city || null }; return w ? patch(`/inv/warehouses/${w.id}`, b) : post('/inv/warehouses', b); },
+    mutationFn: () => { const b = { ...f, address: f.address || null, city: f.city || null, holderId: f.kind === 'person' ? f.holderId || null : null }; return w ? patch(`/inv/warehouses/${w.id}`, b) : post('/inv/warehouses', b); },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['inv-meta'] }); toast('ok', 'Warehouse saved'); onClose(); },
   });
   return (
     <Modal open title={w ? `Edit ${w.name}` : 'New warehouse'} onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.code.trim() || !f.name.trim()} onClick={() => save.mutate()}>Save</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.code.trim() || !f.name.trim() || (f.kind === 'person' && !f.holderId)} onClick={() => save.mutate()}>Save</Button></>}>
       <div className="grid grid-cols-3 gap-4">
         <Field label="Code"><Input value={f.code} onChange={set('code')} maxLength={20} /></Field>
         <div className="col-span-2"><Field label="Name"><Input value={f.name} onChange={set('name')} /></Field></div>
       </div>
-      <Field label="Address"><Input value={f.address} onChange={set('address')} /></Field>
-      <Field label="City"><Input value={f.city} onChange={set('city')} /></Field>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.isDefault} disabled={w?.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Default for new projects</label>
+      <Field label="Kind" hint={f.kind === 'person' ? 'Stock a technician or site engineer carries: small parts, tools. Give it to them with a stock transfer.' : undefined}>
+        <Select value={f.kind} disabled={w?.isDefault} onChange={(e) => setF({ ...f, kind: e.target.value as 'warehouse' | 'person', isDefault: e.target.value === 'person' ? false : f.isDefault })}><option value="warehouse">Warehouse or store</option><option value="person">Field stock held by a person</option></Select>
+      </Field>
+      {f.kind === 'person' && <Field label="Held by"><Select value={f.holderId} onChange={(e) => setF({ ...f, holderId: e.target.value })}><option value="">Pick a person</option>{meta?.people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</Select></Field>}
+      {f.kind !== 'person' && <><Field label="Address"><Input value={f.address} onChange={set('address')} /></Field>
+      <Field label="City"><Input value={f.city} onChange={set('city')} /></Field></>}
+      {f.kind !== 'person' && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.isDefault} disabled={w?.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Default for new projects</label>}
       {w && !w.isDefault && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Open (a warehouse that still holds stock can't be closed)</label>}
       <ErrorText error={save.error} />
     </Modal>

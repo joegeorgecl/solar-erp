@@ -7,10 +7,11 @@ import { TRACK_LABEL, type Track } from '../../lib/ops';
 import { useMe } from '../../lib/auth';
 import { FormTemplates } from '../../components/FormDesigner';
 
-interface TStep { key: string; track: Track; name: string; days: number; roleId: string | null; dependsOn: string[]; paymentKey: string | null; trigger?: string | null }
+interface TStep { key: string; track: Track; name: string; days: number; roleId: string | null; dependsOn: string[]; paymentKey: string | null; trigger?: string | null; docTypeIds?: string[] }
 
 /** Inventory events that tick a work step by themselves. */
 const TRIGGERS: Record<string, string> = { boq_drafted: 'Material list saved', boq_confirmed: 'Material list confirmed', dispatched: 'All material dispatched', delivered: 'All material delivered' };
+type DocTypeRef = { id: string; name: string; authority: string | null };
 interface TStage { key: string; label: string; pct: number }
 interface Template { id: string; name: string; isDefault: boolean; active: boolean; steps: TStep[]; paymentPlan: TStage[]; documents: string[]; _count: { projects: number } }
 type Draft = Omit<Template, 'id' | '_count'> & { id?: string };
@@ -22,7 +23,7 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(
 export default function OpsSettingsPage() {
   const qc = useQueryClient();
   const toast = useToast();
-  const { data, isLoading } = useQuery({ queryKey: ['ops-templates'], queryFn: () => get<{ items: Template[]; roles: { id: string; name: string }[] }>('/ops/templates') });
+  const { data, isLoading } = useQuery({ queryKey: ['ops-templates'], queryFn: () => get<{ items: Template[]; roles: { id: string; name: string }[]; docTypes?: DocTypeRef[] }>('/ops/templates') });
   const [draft, setDraft] = useState<Draft | null>(null);
   const refresh = () => { qc.invalidateQueries({ queryKey: ['ops-templates'] }); qc.invalidateQueries({ queryKey: ['ops-meta'] }); };
   const save = useMutation({
@@ -35,7 +36,7 @@ export default function OpsSettingsPage() {
   const remove = useMutation({ mutationFn: (id: string) => del(`/ops/templates/${id}`), onSuccess: () => { refresh(); toast('ok', 'Workflow deleted'); }, onError: (e) => toast('err', e.message) });
 
   if (isLoading || !data) return <Spinner />;
-  if (draft) return <Editor draft={draft} roles={data.roles} onChange={setDraft} onCancel={() => { save.reset(); setDraft(null); }} onSave={() => save.mutate(draft)} saving={save.isPending} error={save.error} />;
+  if (draft) return <Editor draft={draft} roles={data.roles} docTypes={data.docTypes ?? []} onChange={setDraft} onCancel={() => { save.reset(); setDraft(null); }} onSave={() => save.mutate(draft)} saving={save.isPending} error={save.error} />;
   const roleName = (id: string | null) => data.roles.find((r) => r.id === id)?.name;
 
   return (
@@ -83,8 +84,8 @@ export default function OpsSettingsPage() {
   );
 }
 
-function Editor({ draft: d, roles, onChange, onCancel, onSave, saving, error }: {
-  draft: Draft; roles: { id: string; name: string }[]; onChange: (d: Draft) => void; onCancel: () => void; onSave: () => void; saving: boolean; error: Error | null;
+function Editor({ draft: d, roles, docTypes, onChange, onCancel, onSave, saving, error }: {
+  draft: Draft; roles: { id: string; name: string }[]; docTypes: DocTypeRef[]; onChange: (d: Draft) => void; onCancel: () => void; onSave: () => void; saving: boolean; error: Error | null;
 }) {
   const [doc, setDoc] = useState('');
   const [wasDefault] = useState(!!d.id && d.isDefault);
@@ -122,6 +123,7 @@ function Editor({ draft: d, roles, onChange, onCancel, onSave, saving, error }: 
   const usedTrig = new Set(d.steps.map((s) => s.trigger).filter(Boolean));
   const { data: me } = useMe();
   const invOn = !!me?.modules?.includes('inventory');
+  const docsOn = !!me?.modules?.includes('documentation') && docTypes.length > 0;
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -147,7 +149,16 @@ function Editor({ draft: d, roles, onChange, onCancel, onSave, saving, error }: 
             <tbody className="divide-y divide-slate-100">
               {d.steps.map((s, i) => s.track !== tr ? null : (
                 <tr key={i} className="align-top">
-                  <td className="px-4 py-2"><div className="w-56"><Input aria-label="Step name" value={s.name} placeholder="Step name" onChange={(e) => rename(i, e.target.value)} /></div><div className="mt-0.5 font-mono text-[10px] text-slate-400">{s.key}</div></td>
+                  <td className="px-4 py-2"><div className="w-56"><Input aria-label="Step name" value={s.name} placeholder="Step name" onChange={(e) => rename(i, e.target.value)} /></div><div className="mt-0.5 font-mono text-[10px] text-slate-400">{s.key}</div>
+                    {tr === 'docs' && docsOn && (
+                      <div className="mt-1.5 flex max-w-64 flex-wrap gap-1">
+                        {(s.docTypeIds ?? []).map((id) => <span key={id} className="flex items-center gap-1 rounded bg-brand-50 px-1.5 py-0.5 text-xs text-brand-800">{docTypes.find((t) => t.id === id)?.name ?? 'Retired document'}<button aria-label="Remove document" onClick={() => setStep(i, { docTypeIds: (s.docTypeIds ?? []).filter((x) => x !== id) })}><X className="size-3" /></button></span>)}
+                        <select aria-label="Add a document this step collects" value="" onChange={(e) => e.target.value && setStep(i, { docTypeIds: [...(s.docTypeIds ?? []), e.target.value] })} className="rounded border border-dashed border-slate-300 bg-transparent px-1 py-0.5 text-xs text-slate-500">
+                          <option value="">+ document to collect</option>
+                          {docTypes.filter((t) => !(s.docTypeIds ?? []).includes(t.id)).map((t) => <option key={t.id} value={t.id}>{t.name}{t.authority ? ` (${t.authority})` : ''}</option>)}
+                        </select>
+                      </div>
+                    )}</td>
                   <td className="px-2 py-2"><div className="w-20"><Input aria-label="Days" type="number" min={0} max={730} value={s.days} onChange={(e) => setStep(i, { days: Math.max(0, Number(e.target.value) || 0) })} /></div></td>
                   <td className="px-2 py-2"><div className="w-40"><Select aria-label="Role" value={s.roleId ?? ''} onChange={(e) => setStep(i, { roleId: e.target.value || null })}><option value="">Anyone</option>{roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></div></td>
                   <td className="px-2 py-2">
