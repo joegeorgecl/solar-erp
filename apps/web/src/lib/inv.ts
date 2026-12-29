@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { get } from './api';
 
 export interface Warehouse { id: string; code: string; name: string; address: string | null; city: string | null; isDefault: boolean; active: boolean }
-export interface ItemRef { id: string; sku: string; name: string; brand?: string | null; category?: string | null; unit: string; avgCost?: number; status?: ItemStatus }
+export interface ItemRef { id: string; sku: string; name: string; brand?: string | null; model?: string | null; category?: string | null; unit: string; avgCost?: number; gstRate?: number | null; minOrderQty?: number | null; serialTracked?: boolean; status?: ItemStatus }
 export type ItemStatus = 'ACTIVE' | 'INACTIVE' | 'DISCONTINUED';
 export interface InvMeta {
   warehouses: Warehouse[];
@@ -64,7 +64,7 @@ export interface Dispatch {
   project?: { id: string; code: string; name: string; city: string | null; address?: string | null; phone?: string };
   warehouse?: { name: string };
   createdBy?: { name: string } | null;
-  lines: { id: string; materialId: string; qty: number; item: { name: string; unit: string } }[];
+  lines: { id: string; materialId: string; qty: number; item: { name: string; unit: string; serialTracked?: boolean } }[];
 }
 
 /** 12.5 → "12.5", 3 → "3": quantities without trailing zeros. */

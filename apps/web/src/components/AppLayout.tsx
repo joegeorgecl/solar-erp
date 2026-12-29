@@ -149,8 +149,9 @@ export default function AppLayout() {
               {m.key === 'inventory' && loc.pathname.startsWith('/inv') && (
                 <div className="mt-1 space-y-0.5">
                   {can('inventory.view') && <NavLink to="/inv" end className={subCls}>Dashboard</NavLink>}
-                  {can('inventory.view', 'boq.manage', 'po.create') && <NavLink to="/inv/items" className={subCls}>Items</NavLink>}
+                  {can('inventory.view', 'boq.manage', 'po.create') && <NavLink to="/inv/items" className={subCls}>SKU master</NavLink>}
                   {can('inventory.view', 'boq.manage') && <NavLink to="/inv/kits" className={subCls}>Material kits</NavLink>}
+                  {can('inventory.view', 'dispatch.manage') && <NavLink to="/inv/serials" className={subCls}>Serial numbers</NavLink>}
                   {can('inventory.view') && <NavLink to="/inv/ledger" className={subCls}>Stock ledger</NavLink>}
                   {can('inventory.view', 'po.create') && <NavLink to="/inv/demand" className={subCls}>Demand planning</NavLink>}
                   {can('inventory.view', 'po.create', 'po.approve', 'po.receive') && <NavLink to="/inv/pos" className={subCls}>Purchase orders</NavLink>}

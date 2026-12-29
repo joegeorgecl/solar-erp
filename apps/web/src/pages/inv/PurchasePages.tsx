@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, Check, PackageCheck, Pencil, Plus, Search, Send, Trash2, X } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, Table, cx, fmtDate, useToast } from '../../components/ui';
 import { get, patch, post } from '../../lib/api';
+import { SerialBox, serialsOk, splitSerials } from '../../components/serials';
 import { useCan } from '../../lib/auth';
 import { downloadCsv, rupees, shortDate, todayKey } from '../../lib/ops';
 import { PO_STATUS, qty, useInvMeta, type PoStatus } from '../../lib/inv';
@@ -70,7 +71,7 @@ interface PoDetail extends Omit<PoRow, 'vendor' | 'warehouse'> {
   vendor: { id: string; name: string; phone: string | null; email: string | null; gstin: string | null; address: string | null };
   warehouse: { id: string; name: string };
   notes: string | null; subtotal: number; tax: number; decidedBy: { name: string } | null; decidedAt: string | null; decisionNote: string | null; createdById: string | null;
-  lines: { id: string; itemId: string; qty: number; rate: number; taxRate: number; received: number; item: { id: string; sku: string; name: string; unit: string } }[];
+  lines: { id: string; itemId: string; qty: number; rate: number; taxRate: number; received: number; item: { id: string; sku: string; name: string; unit: string; serialTracked: boolean } }[];
   receipts: { id: string; qty: number; reference: string | null; note: string | null; createdAt: string; item: { name: string; unit: string }; user: { name: string } | null }[];
   approvalAbove: number | null;
   can: { edit: boolean; decide: boolean; receive: boolean; cancel: boolean; close: boolean };
@@ -149,22 +150,29 @@ function ReceiveModal({ po, onClose, onDone }: { po: PoDetail; onClose: () => vo
   const open = po.lines.filter((l) => l.received < l.qty);
   const [got, setGot] = useState<Record<string, string>>(Object.fromEntries(open.map((l) => [l.id, String(Math.round((l.qty - l.received) * 1000) / 1000)])));
   const [reference, setReference] = useState('');
+  const [serials, setSerials] = useState<Record<string, string>>({});
+  const serialsReady = open.every((l) => !l.item.serialTracked || !(Number(got[l.id]) > 0) || serialsOk(serials[l.id] ?? '', Number(got[l.id])));
   const save = useMutation({
-    mutationFn: () => post<{ status: PoStatus }>(`/inv/pos/${po.id}/receive`, { lines: open.map((l) => ({ lineId: l.id, qty: Number(got[l.id]) || 0 })), reference: reference || undefined }),
+    mutationFn: () => post<{ status: PoStatus }>(`/inv/pos/${po.id}/receive`, { lines: open.map((l) => ({ lineId: l.id, qty: Number(got[l.id]) || 0, ...(l.item.serialTracked && { serials: splitSerials(serials[l.id] ?? '') }) })), reference: reference || undefined }),
     onSuccess: (r) => { onDone(); toast('ok', r.status === 'RECEIVED' ? 'All goods received' : 'Received; the rest is still due'); onClose(); },
   });
   return (
     <Modal open title={`Receive goods: ${po.number}`} onClose={onClose} wide
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!open.some((l) => Number(got[l.id]) > 0)} onClick={() => save.mutate()}>Add to stock</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!open.some((l) => Number(got[l.id]) > 0) || !serialsReady} onClick={() => save.mutate()}>Add to stock</Button></>}>
       <p className="text-sm text-slate-500">Enter what actually arrived at {po.warehouse.name}. Projects waiting for these items get their share right away.</p>
       <table className="w-full text-sm">
         <thead className="text-xs text-slate-500"><tr><th className="pb-2 text-left font-medium">Item</th><th className="pb-2 text-right font-medium">Still due</th><th className="w-32 pb-2 text-right font-medium">Arrived now</th></tr></thead>
         <tbody>{open.map((l) => (
-          <tr key={l.id} className="border-t border-slate-100">
-            <td className="py-2">{l.item.name}</td>
-            <td className="py-2 text-right tabular-nums">{qty(l.qty - l.received)} {l.item.unit}</td>
-            <td className="py-2 pl-3"><Input type="number" min={0} aria-label={`${l.item.name} arrived`} value={got[l.id]} onChange={(e) => setGot({ ...got, [l.id]: e.target.value })} className="text-right" /></td>
-          </tr>
+          <Fragment key={l.id}>
+            <tr className="border-t border-slate-100">
+              <td className="py-2">{l.item.name}{l.item.serialTracked && <div className="text-xs text-brand-700">Serial numbers needed</div>}</td>
+              <td className="py-2 text-right tabular-nums">{qty(l.qty - l.received)} {l.item.unit}</td>
+              <td className="py-2 pl-3"><Input type="number" min={0} step={l.item.serialTracked ? 1 : undefined} aria-label={`${l.item.name} arrived`} value={got[l.id]} onChange={(e) => setGot({ ...got, [l.id]: e.target.value })} className="text-right" /></td>
+            </tr>
+            {l.item.serialTracked && Number(got[l.id]) > 0 && (
+              <tr><td colSpan={3} className="pb-3"><SerialBox label={`${l.item.name} serial numbers`} need={Number(got[l.id])} value={serials[l.id] ?? ''} onChange={(v) => setSerials({ ...serials, [l.id]: v })} /></td></tr>
+            )}
+          </Fragment>
         ))}</tbody>
       </table>
       <Field label="Vendor invoice / challan no."><Input value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
@@ -212,7 +220,7 @@ export function PoFormPage() {
   const prefill = useMemo<Line[]>(() => (params.get('items') ?? '').split(',').filter(Boolean).map((p) => {
     const [itemId, n] = p.split(':');
     const it = meta?.items.find((i) => i.id === itemId);
-    return { itemId, qty: n ?? '1', rate: it?.avgCost ? String(it.avgCost) : '', taxRate: '18' };
+    return { itemId, qty: n ?? '1', rate: it?.avgCost ? String(it.avgCost) : '', taxRate: it?.gstRate != null ? String(it.gstRate) : '18' };
   }), [params, meta]);
   const rows = lines ?? (po ? po.lines.map((l) => ({ itemId: l.itemId, qty: String(l.qty), rate: String(l.rate), taxRate: String(l.taxRate) })) : prefill.length ? prefill : [{ itemId: '', qty: '', rate: '', taxRate: '18' }]);
   const setRow = (i: number, patchRow: Partial<Line>) => setLines(rows.map((r, j) => (j === i ? { ...r, ...patchRow } : r)));
@@ -256,8 +264,8 @@ export function PoFormPage() {
             const it = meta.items.find((x) => x.id === r.itemId);
             return (
               <tr key={i} className="border-t border-slate-100">
-                <td className="py-2 pr-2"><Select aria-label="Item" value={r.itemId} onChange={(e) => { const x = meta.items.find((y) => y.id === e.target.value); setRow(i, { itemId: e.target.value, ...(x?.avgCost && !r.rate && { rate: String(x.avgCost) }) }); }}><option value="">Pick an item</option>{meta.items.filter((x) => x.status !== 'DISCONTINUED').map((x) => <option key={x.id} value={x.id} disabled={rows.some((y, j) => j !== i && y.itemId === x.id)}>{x.name} ({x.sku})</option>)}</Select></td>
-                <td className="py-2 pr-2"><Input type="number" min={0} aria-label="Quantity" value={r.qty} onChange={(e) => setRow(i, { qty: e.target.value })} placeholder={it?.unit} /></td>
+                <td className="py-2 pr-2"><Select aria-label="Item" value={r.itemId} onChange={(e) => { const x = meta.items.find((y) => y.id === e.target.value); setRow(i, { itemId: e.target.value, ...(x?.avgCost && !r.rate && { rate: String(x.avgCost) }), ...(x?.gstRate != null && { taxRate: String(x.gstRate) }), ...(x?.minOrderQty && (Number(r.qty) || 0) < x.minOrderQty && { qty: String(x.minOrderQty) }) }); }}><option value="">Pick an item</option>{meta.items.filter((x) => x.status !== 'DISCONTINUED').map((x) => <option key={x.id} value={x.id} disabled={rows.some((y, j) => j !== i && y.itemId === x.id)}>{x.name} ({x.sku})</option>)}</Select></td>
+                <td className="py-2 pr-2"><Input type="number" min={0} aria-label="Quantity" value={r.qty} onChange={(e) => setRow(i, { qty: e.target.value })} placeholder={it?.unit} />{it?.minOrderQty && r.qty !== '' && Number(r.qty) < it.minOrderQty && <div className="mt-0.5 text-xs text-amber-700">Vendor minimum {qty(it.minOrderQty)}</div>}</td>
                 <td className="py-2 pr-2"><Input type="number" min={0} aria-label="Rate" value={r.rate} onChange={(e) => setRow(i, { rate: e.target.value })} /></td>
                 <td className="py-2 pr-2"><Input type="number" min={0} max={100} aria-label="Tax rate" value={r.taxRate} onChange={(e) => setRow(i, { taxRate: e.target.value })} /></td>
                 <td className="py-2 text-right tabular-nums">{rupees((Number(r.qty) || 0) * (Number(r.rate) || 0) * (1 + (Number(r.taxRate) || 0) / 100))}</td>

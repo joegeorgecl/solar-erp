@@ -8,6 +8,7 @@ import { notify, usersWithPermission } from '../common/notify';
 import { nextCode } from '../common/numbering';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { today } from '../ops/workflow';
+import { serialsIn } from './serials';
 import { allocateArrivals, applyMove, averageIn, q3 } from './stock';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -38,6 +39,7 @@ class DecideDto {
 class ReceiveLineDto {
   @IsUUID() lineId: string;
   @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) qty: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serials?: string[]; // one per unit, for serial-tracked items
 }
 
 class ReceiveDto {
@@ -105,7 +107,7 @@ export class PoController {
         where: { id },
         include: {
           vendor: true, warehouse: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } }, decidedBy: { select: { name: true } },
-          lines: { orderBy: { sort: 'asc' }, include: { item: { select: { id: true, sku: true, name: true, unit: true } } } },
+          lines: { orderBy: { sort: 'asc' }, include: { item: { select: { id: true, sku: true, name: true, unit: true, serialTracked: true } } } },
         },
       });
       if (!po) throw new NotFoundException('Purchase order not found');
@@ -192,6 +194,7 @@ export class PoController {
         if (!line) throw new BadRequestException('A line does not belong to this order');
         const left = q3(num(line.qty) - num(line.received));
         if (r.qty > left + 0.0005) throw new BadRequestException(`${line.item.name}: only ${left} ${line.item.unit} still to come`);
+        await serialsIn(tx, auth.companyId, line.item, r.qty, r.serials, { warehouseId: po.warehouseId, poId: id, required: true });
         await averageIn(tx, line.itemId, r.qty, num(line.rate));
         await applyMove(tx, { companyId: auth.companyId, warehouseId: po.warehouseId, itemId: line.itemId, type: 'RECEIPT', qty: r.qty, unitCost: num(line.rate), poId: id, reference: dto.reference?.trim() ? `${po.number} · ${dto.reference.trim()}` : po.number, note: dto.note?.trim() || null, userId: auth.id });
         await tx.poLine.update({ where: { id: line.id }, data: { received: q3(num(line.received) + r.qty) } });

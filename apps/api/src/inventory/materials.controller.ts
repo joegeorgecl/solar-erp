@@ -9,6 +9,7 @@ import { notify } from '../common/notify';
 import { nextCode } from '../common/numbering';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { event, isLocked, projectScope, syncTriggers } from '../ops/workflow';
+import { moveSerials } from './serials';
 import { applyMove, ensureInventoryDefaults, freeQty, q3, releaseProject, reserveForProject } from './stock';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -29,6 +30,12 @@ class BoqDto {
 class QtyLineDto {
   @IsUUID() materialId: string;
   @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) qty: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serials?: string[]; // returns: which units came back
+}
+
+class LineSerialsDto {
+  @IsUUID() lineId: string;
+  @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serials: string[];
 }
 
 class SiteDto {
@@ -63,6 +70,7 @@ class DispatchStatusDto {
   @IsOptional() @IsString() @MaxLength(80) receivedBy?: string;
   @IsOptional() @IsString() @MaxLength(200) proofKey?: string;
   @IsOptional() @IsString() @MaxLength(500) note?: string;
+  @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => LineSerialsDto) serials?: LineSerialsDto[]; // leaving: the units on each serial-tracked line
 }
 
 class DispatchQuery {
@@ -83,12 +91,14 @@ export class MaterialsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await ensureInventoryDefaults(tx, auth.companyId);
       const p = await this.find(tx, auth, id);
-      const [materials, dispatches, returns, warehouses, gate] = await Promise.all([
-        tx.projectMaterial.findMany({ where: { projectId: id }, orderBy: { sort: 'asc' }, include: { item: { select: { id: true, sku: true, name: true, brand: true, unit: true, avgCost: true } } } }),
+      const [materials, dispatches, returns, warehouses, gate, serials] = await Promise.all([
+        tx.projectMaterial.findMany({ where: { projectId: id }, orderBy: { sort: 'asc' }, include: { item: { select: { id: true, sku: true, name: true, brand: true, unit: true, avgCost: true, serialTracked: true } } } }),
         tx.dispatch.findMany({ where: { projectId: id }, orderBy: { createdAt: 'desc' }, include: { lines: { include: { item: { select: { name: true, unit: true } } } }, createdBy: { select: { name: true } } } }),
         tx.stockReturn.findMany({ where: { projectId: id }, orderBy: { createdAt: 'desc' }, include: { item: { select: { name: true, unit: true } } } }),
         tx.warehouse.findMany({ where: { active: true }, select: { id: true, name: true, isDefault: true } }),
         this.gate(tx, id),
+        // Units of serial-tracked items sent to this site (and any that came back).
+        tx.itemSerial.findMany({ where: { projectId: id }, orderBy: [{ itemId: 'asc' }, { serial: 'asc' }], select: { id: true, serial: true, status: true, itemId: true, dispatch: { select: { number: true } } } }),
       ]);
       const packing = await this.inOpenDispatches(tx, id);
       const rows = await Promise.all(materials.map(async (m) => ({
@@ -105,7 +115,7 @@ export class MaterialsController {
       const open = p.status === 'ACTIVE' || p.status === 'ON_HOLD';
       return plain({
         project: { id: p.id, code: p.code, name: p.name, status: p.status, warehouseId: p.warehouseId, boqStatus: p.boqStatus, boqConfirmedAt: p.boqConfirmedAt, capacityKw: p.capacityKw, systemType: p.systemType },
-        materials: rows, dispatches, returns, warehouses, suggest, gate,
+        materials: rows, dispatches, returns, warehouses, suggest, gate, serials,
         cost: rows.reduce((a, m) => a + num(m.qty) * num(m.item.avgCost), 0),
         can: {
           edit: p2.has('boq.manage') && open,
@@ -242,7 +252,7 @@ export class MaterialsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const p = await this.find(tx, auth, id);
       if (!p.warehouseId) throw new BadRequestException('The project has no warehouse');
-      const ms = await tx.projectMaterial.findMany({ where: { projectId: id }, include: { item: { select: { name: true, unit: true } } } });
+      const ms = await tx.projectMaterial.findMany({ where: { projectId: id }, include: { item: { select: { id: true, name: true, unit: true, serialTracked: true } } } });
       const lines = dto.lines.filter((l) => l.qty > 0);
       if (!lines.length) throw new BadRequestException('Enter what is coming back');
       for (const l of lines) {
@@ -251,6 +261,7 @@ export class MaterialsController {
         const onSite = q3(num(m.dispatched) - num(m.returned));
         if (l.qty > onSite + 0.0005) throw new BadRequestException(`${m.item.name}: only ${onSite} ${m.item.unit} is at the site`);
         await tx.projectMaterial.update({ where: { id: m.id }, data: { returned: q3(num(m.returned) + l.qty), leftOnSite: q3(Math.max(0, num(m.leftOnSite) - l.qty)) } });
+        await moveSerials(tx, auth.companyId, m.item, l.qty, l.serials, { exact: false, from: ['DISPATCHED'], where: { projectId: id }, to: { status: 'RETURNED', warehouseId: p.warehouseId }, place: 'on this project' });
         await tx.stockReturn.create({ data: { companyId: auth.companyId, warehouseId: p.warehouseId, itemId: m.itemId, projectId: id, qty: l.qty, source: 'site', reason: dto.reason?.trim() || null, createdById: auth.id } });
       }
       await event(tx, auth.companyId, id, auth.id, `Material sent back to the warehouse (${lines.length} item${lines.length === 1 ? '' : 's'})`);
@@ -269,7 +280,7 @@ export class MaterialsController {
       const [items, counts, confirmed] = await Promise.all([
         tx.dispatch.findMany({
           where: { ...wh, ...status }, orderBy: [{ scheduledOn: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }], take: 300,
-          include: { project: { select: { id: true, code: true, name: true, city: true, address: true, phone: true } }, warehouse: { select: { name: true } }, lines: { include: { item: { select: { name: true, unit: true } } } }, createdBy: { select: { name: true } } },
+          include: { project: { select: { id: true, code: true, name: true, city: true, address: true, phone: true } }, warehouse: { select: { name: true } }, lines: { include: { item: { select: { name: true, unit: true, serialTracked: true } } } }, createdBy: { select: { name: true } } },
         }),
         tx.dispatch.groupBy({ by: ['status'], where: wh, _count: true }),
         tx.project.findMany({
@@ -339,7 +350,7 @@ export class MaterialsController {
   @RequirePermissions('dispatch.manage')
   move(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DispatchStatusDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
-      const d = await tx.dispatch.findUnique({ where: { id }, include: { lines: { include: { material: true, item: { select: { avgCost: true } } } }, project: true } });
+      const d = await tx.dispatch.findUnique({ where: { id }, include: { lines: { include: { material: true, item: { select: { id: true, name: true, avgCost: true, serialTracked: true } } } }, project: true } });
       if (!d) throw new NotFoundException('Dispatch not found');
       const allowed: Record<DispatchStatus, DispatchStatus[]> = { PACKING: ['READY', 'IN_TRANSIT', 'CANCELLED'], READY: ['IN_TRANSIT', 'CANCELLED', 'PACKING'], IN_TRANSIT: ['DELIVERED'], DELIVERED: [], CANCELLED: [] };
       if (!allowed[d.status].includes(dto.to)) throw new BadRequestException(`A ${d.status.toLowerCase().replace('_', ' ')} dispatch cannot become ${dto.to.toLowerCase().replace('_', ' ')}`);
@@ -348,7 +359,13 @@ export class MaterialsController {
         if (d.project.status !== 'ACTIVE') throw new BadRequestException(d.project.status === 'ON_HOLD' ? 'The project is on hold' : 'The project is closed');
         const gate = await this.gate(tx, d.projectId);
         if (gate) throw new BadRequestException(`Not cleared to leave yet. Waiting on: ${gate.join(', ')}`);
+        const at = new Date();
         for (const l of d.lines) {
+          const given = dto.serials?.find((x) => x.lineId === l.id)?.serials;
+          await moveSerials(tx, auth.companyId, l.item, num(l.qty), given, {
+            exact: true, from: ['IN_STOCK', 'RETURNED'], where: { warehouseId: d.warehouseId }, createMissing: true, place: 'at this warehouse',
+            to: { status: 'DISPATCHED', projectId: d.projectId, dispatchId: id, dispatchedAt: at, warehouseId: null },
+          });
           await applyMove(tx, { companyId: auth.companyId, warehouseId: d.warehouseId, itemId: l.itemId, type: 'DISPATCH', qty: -num(l.qty), fromReserved: true, unitCost: num(l.item.avgCost), projectId: d.projectId, dispatchId: id, reference: d.number, userId: auth.id });
           const m = await tx.projectMaterial.findUniqueOrThrow({ where: { id: l.materialId } });
           await tx.projectMaterial.update({ where: { id: m.id }, data: { reserved: q3(num(m.reserved) - num(l.qty)), dispatched: q3(num(m.dispatched) + num(l.qty)) } });

@@ -51,6 +51,7 @@ import { PoDetailPage, PoFormPage, PosPage, VendorsPage } from './pages/inv/Purc
 import { DemandPage, InvDashboardPage, StockAwayPage } from './pages/inv/InvPages';
 import { CostPage, InvReportsPage, InvSettingsPage } from './pages/inv/CostReportsSettings';
 import { KitsPage } from './pages/inv/KitsPage';
+import SerialsPage from './pages/inv/SerialsPage';
 import { TicketsPage } from './pages/amc/TicketsPage';
 import { TicketDetailPage } from './pages/amc/TicketDetailPage';
 import { CompletedProjectsPage, ContractDetailPage, ContractsPage } from './pages/amc/ContractsPage';
@@ -122,6 +123,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="inv/items" element={<ItemsPage />} />
               <Route path="inv/items/:id" element={<ItemDetailPage />} />
               <Route path="inv/kits" element={<KitsPage />} />
+              <Route path="inv/serials" element={<SerialsPage />} />
               <Route path="inv/ledger" element={<LedgerPage />} />
               <Route path="inv/demand" element={<DemandPage />} />
               <Route path="inv/pos" element={<PosPage />} />

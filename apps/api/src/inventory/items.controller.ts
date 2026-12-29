@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ItemStatus, Prisma } from '@prisma/client';
-import { IsBoolean, IsIn, IsNumber, IsOptional, IsString, Matches, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { plain } from '../common/decimal';
 import { nextCode } from '../common/numbering';
@@ -16,11 +17,20 @@ class ItemDto {
   @IsOptional() @nullable() @IsString() @MaxLength(60) category?: string | null;
   @IsString() @MinLength(1) @MaxLength(20) unit: string;
   @IsOptional() @nullable() @IsString() @MaxLength(20) hsn?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(80) model?: string | null;
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) gstRate?: number | null;
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) minOrderQty?: number | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) barcode?: string | null;
+  @IsOptional() @IsBoolean() serialTracked?: boolean;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) minStock?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) reorderQty?: number;
   @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) avgCost?: number; // only when there is no stock yet
   @IsOptional() @IsIn(['ACTIVE', 'INACTIVE', 'DISCONTINUED']) status?: ItemStatus;
   @IsOptional() @nullable() @IsString() @MaxLength(500) notes?: string | null;
+}
+
+class ImportDto {
+  @IsArray() @ArrayMinSize(1, { message: 'The file has no rows' }) @ArrayMaxSize(2000, { message: 'Import at most 2000 rows at a time' }) @ValidateNested({ each: true }) @Type(() => ItemDto) rows: ItemDto[];
 }
 
 class VendorDto {
@@ -71,7 +81,7 @@ export class ItemsController {
       await ensureInventoryDefaults(tx, auth.companyId);
       const [warehouses, items, vendors, company] = await Promise.all([
         tx.warehouse.findMany({ orderBy: [{ isDefault: 'desc' }, { name: 'asc' }] }),
-        tx.item.findMany({ where: { status: { not: 'DISCONTINUED' } }, select: { id: true, sku: true, name: true, brand: true, category: true, unit: true, avgCost: true, status: true }, orderBy: { name: 'asc' } }),
+        tx.item.findMany({ where: { status: { not: 'DISCONTINUED' } }, select: { id: true, sku: true, name: true, brand: true, model: true, category: true, unit: true, avgCost: true, gstRate: true, minOrderQty: true, serialTracked: true, status: true }, orderBy: { name: 'asc' } }),
         tx.vendor.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
         tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { poApprovalAbove: true } }),
       ]);
@@ -93,12 +103,13 @@ export class ItemsController {
         ...(f.status !== 'all' && { status: (f.status as ItemStatus) || { not: 'DISCONTINUED' } }),
         ...(f.category && { category: f.category }),
         ...(f.brand && { brand: f.brand }),
-        ...(f.q?.trim() && { OR: [{ name: { contains: f.q.trim(), mode: 'insensitive' } }, { sku: { contains: f.q.trim(), mode: 'insensitive' } }, { brand: { contains: f.q.trim(), mode: 'insensitive' } }] }),
+        ...(f.q?.trim() && { OR: [{ name: { contains: f.q.trim(), mode: 'insensitive' } }, { sku: { contains: f.q.trim(), mode: 'insensitive' } }, { brand: { contains: f.q.trim(), mode: 'insensitive' } }, { model: { contains: f.q.trim(), mode: 'insensitive' } }, { barcode: { equals: f.q.trim(), mode: 'insensitive' } }] }),
       };
-      const [items, levels, onOrder] = await Promise.all([
+      const [items, levels, onOrder, serials] = await Promise.all([
         tx.item.findMany({ where, orderBy: { name: 'asc' }, include: { _count: { select: { products: true } } } }),
         tx.stockLevel.findMany({ where: f.warehouseId ? { warehouseId: f.warehouseId } : {} }),
         tx.poLine.findMany({ where: { po: { status: { in: ['ORDERED', 'PARTIAL'] }, ...(f.warehouseId && { warehouseId: f.warehouseId }) } }, select: { itemId: true, qty: true, received: true } }),
+        tx.itemSerial.groupBy({ by: ['itemId'], where: { status: 'IN_STOCK', ...(f.warehouseId && { warehouseId: f.warehouseId }) }, _count: true }),
       ]);
       const rows = items.map((i) => {
         const mine = levels.filter((l) => l.itemId === i.id);
@@ -109,7 +120,7 @@ export class ItemsController {
         const min = num(i.minStock); // one figure for the whole company
         const health = onHand <= 0 ? 'out' : onHand - reserved < min ? 'low' : 'healthy';
         const { _count, ...rest } = i;
-        return { ...rest, onHand, reserved, free: onHand - reserved, damaged, onOrder: ordered, value: onHand * num(i.avgCost), health, linkedProducts: _count.products };
+        return { ...rest, onHand, reserved, free: onHand - reserved, damaged, onOrder: ordered, value: onHand * num(i.avgCost), health, linkedProducts: _count.products, serialsInStock: i.serialTracked ? serials.find((x) => x.itemId === i.id)?._count ?? 0 : null };
       });
       return plain(f.health ? rows.filter((r) => r.health === f.health) : rows);
     });
@@ -121,6 +132,7 @@ export class ItemsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const sku = dto.sku?.trim().toUpperCase() || (await nextCode(tx, auth.companyId, 'item', auth.timezone));
       if (await tx.item.findFirst({ where: { sku } })) throw new BadRequestException(`Item code ${sku} is taken`);
+      if (dto.barcode?.trim()) await this.barcodeFree(tx, dto.barcode.trim());
       return plain(await tx.item.create({ data: { companyId: auth.companyId, sku, ...this.fields(dto), avgCost: dto.avgCost ?? 0 } }));
     });
   }
@@ -133,6 +145,7 @@ export class ItemsController {
       if (!item) throw new NotFoundException('Item not found');
       const sku = dto.sku?.trim().toUpperCase() || item.sku;
       if (sku !== item.sku && (await tx.item.findFirst({ where: { sku } }))) throw new BadRequestException(`Item code ${sku} is taken`);
+      if (dto.barcode?.trim()) await this.barcodeFree(tx, dto.barcode.trim(), id);
       // The average cost is kept by receipts once stock exists; it can only be typed in for an item never stocked.
       const stocked = await tx.stockMove.count({ where: { itemId: id } });
       if (dto.avgCost !== undefined && stocked && dto.avgCost !== item.avgCost.toNumber()) throw new BadRequestException('The average cost comes from purchases once an item has moved. Use a stock adjustment with a cost instead.');
@@ -147,18 +160,83 @@ export class ItemsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const item = await tx.item.findUnique({ where: { id }, include: { products: { select: { id: true, name: true } } } });
       if (!item) throw new NotFoundException('Item not found');
-      const [stock, moves, held] = await Promise.all([
+      const [stock, moves, held, serials] = await Promise.all([
         tx.stockLevel.findMany({ where: { itemId: id }, include: { warehouse: { select: { id: true, name: true } } } }),
         tx.stockMove.findMany({ where: { itemId: id }, orderBy: { createdAt: 'desc' }, take: 100, include: { warehouse: { select: { name: true } }, user: { select: { name: true } }, project: { select: { id: true, code: true, name: true } } } }),
         tx.projectMaterial.findMany({ where: { itemId: id, reserved: { gt: 0 } }, include: { project: { select: { id: true, code: true, name: true } } } }),
+        tx.itemSerial.groupBy({ by: ['status'], where: { itemId: id }, _count: true }),
       ]);
-      return plain({ item, stock, moves, held });
+      return plain({ item, stock, moves, held, serials: Object.fromEntries(serials.map((x) => [x.status, x._count])) });
     });
+  }
+
+  /**
+   * Adds or updates many SKUs from a spreadsheet, matched on the SKU code. All rows are checked
+   * first and nothing is saved if any row is wrong. The average cost is only taken for items never stocked.
+   */
+  @Post('items/import')
+  @RequirePermissions('items.manage')
+  importItems(@Auth() auth: AuthContext, @Body() dto: ImportDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const errors: string[] = [];
+      const seen = new Map<string, number>();
+      const codes = new Set<string>();
+      dto.rows.forEach((r, i) => {
+        const sku = r.sku?.trim().toUpperCase();
+        const row = `Row ${i + 2}`; // row 1 is the header
+        if (!sku) errors.push(`${row}: the SKU code is empty`);
+        else if (seen.has(sku)) errors.push(`${row}: ${sku} is also on row ${seen.get(sku)! + 2}`);
+        else seen.set(sku, i);
+        if (r.barcode?.trim()) {
+          const b = r.barcode.trim().toLowerCase();
+          if (codes.has(b)) errors.push(`${row}: barcode ${r.barcode.trim()} is used twice in the file`);
+          codes.add(b);
+        }
+      });
+      if (errors.length) throw new BadRequestException(errors.slice(0, 20));
+      const existing = await tx.item.findMany({ where: { sku: { in: [...seen.keys()] } } });
+      const byCode = new Map(existing.map((i) => [i.sku, i]));
+      const stocked = new Set((await tx.stockMove.groupBy({ by: ['itemId'], where: { itemId: { in: existing.map((i) => i.id) } } })).map((m) => m.itemId));
+      for (const [i, r] of dto.rows.entries()) {
+        if (!r.barcode?.trim()) continue;
+        const other = await tx.item.findFirst({ where: { barcode: { equals: r.barcode.trim(), mode: 'insensitive' }, sku: { not: r.sku!.trim().toUpperCase() } }, select: { sku: true } });
+        if (other && !seen.has(other.sku)) errors.push(`Row ${i + 2}: barcode ${r.barcode.trim()} belongs to ${other.sku}`);
+      }
+      if (errors.length) throw new BadRequestException(errors.slice(0, 20));
+      let created = 0, updated = 0, costKept = 0;
+      for (const r of dto.rows) {
+        const sku = r.sku!.trim().toUpperCase();
+        const old = byCode.get(sku);
+        if (!old) {
+          await tx.item.create({ data: { companyId: auth.companyId, sku, ...this.fields(r), avgCost: r.avgCost ?? 0 } });
+          created++;
+        } else {
+          const canCost = !stocked.has(old.id);
+          if (r.avgCost !== undefined && !canCost && r.avgCost !== old.avgCost.toNumber()) costKept++;
+          // Columns left out of the file keep what the SKU has now.
+          const given = Object.fromEntries(Object.entries(r).filter(([, v]) => v !== undefined)) as Partial<ItemDto>;
+          const merged: ItemDto = {
+            name: old.name, unit: old.unit, brand: old.brand, category: old.category, hsn: old.hsn, model: old.model, gstRate: old.gstRate?.toNumber() ?? null,
+            minOrderQty: old.minOrderQty?.toNumber() ?? null, barcode: old.barcode, serialTracked: old.serialTracked, minStock: old.minStock.toNumber(),
+            reorderQty: old.reorderQty.toNumber(), status: old.status, notes: old.notes, ...given,
+          };
+          await tx.item.update({ where: { id: old.id }, data: { ...this.fields(merged), ...(canCost && r.avgCost !== undefined && { avgCost: r.avgCost }) } });
+          updated++;
+        }
+      }
+      return { created, updated, costKept };
+    });
+  }
+
+  private async barcodeFree(tx: Tx, barcode: string, notId?: string) {
+    const other = await tx.item.findFirst({ where: { barcode: { equals: barcode, mode: 'insensitive' }, ...(notId && { id: { not: notId } }) }, select: { sku: true, name: true } });
+    if (other) throw new BadRequestException(`This barcode is already on ${other.name} (${other.sku})`);
   }
 
   private fields(dto: ItemDto) {
     return {
       name: dto.name.trim(), brand: dto.brand?.trim() || null, category: dto.category?.trim() || null, unit: dto.unit.trim(), hsn: dto.hsn?.trim() || null,
+      model: dto.model?.trim() || null, gstRate: dto.gstRate ?? null, minOrderQty: dto.minOrderQty || null, barcode: dto.barcode?.trim() || null, serialTracked: !!dto.serialTracked,
       minStock: dto.minStock ?? 0, reorderQty: dto.reorderQty ?? 0, status: dto.status ?? 'ACTIVE', notes: dto.notes?.trim() || null,
     };
   }

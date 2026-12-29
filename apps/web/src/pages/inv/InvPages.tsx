@@ -5,6 +5,7 @@ import { AlertTriangle, Boxes, ClipboardCheck, IndianRupee, MapPin, PackageSearc
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, Table, cx, fmtDate, useToast } from '../../components/ui';
 import { ago } from '../../components/Notifications';
 import { get, post } from '../../lib/api';
+import { SerialBox, serialsOk, splitSerials } from '../../components/serials';
 import { useCan } from '../../lib/auth';
 import { downloadCsv, rupees, shortDate, todayKey } from '../../lib/ops';
 import { MOVE, qty, useInvMeta, type Dispatch, type MoveType } from '../../lib/inv';
@@ -133,7 +134,7 @@ interface Away {
   onRoad: Dispatch[];
   atSites: { id: string; leftOnSite: number; projectId: string; item: { id: string; sku: string; name: string; unit: string; avgCost: number }; project: { id: string; code: string; name: string; city: string | null; status: string; completedAt: string | null } }[];
 }
-interface Return { id: string; qty: number; source: string; reason: string | null; status: string; usable: number | null; damaged: number | null; checkNote: string | null; createdAt: string; checkedAt: string | null; item: { id: string; sku: string; name: string; unit: string }; warehouse: { name: string }; project: { id: string; code: string; name: string } | null; createdBy: { name: string } | null; checkedBy: { name: string } | null }
+interface Return { id: string; qty: number; source: string; reason: string | null; status: string; usable: number | null; damaged: number | null; checkNote: string | null; createdAt: string; checkedAt: string | null; item: { id: string; sku: string; name: string; unit: string; serialTracked?: boolean }; warehouse: { name: string }; project: { id: string; code: string; name: string } | null; createdBy: { name: string } | null; checkedBy: { name: string } | null }
 
 /** Stock that is not simply on a shelf: returns to check, damaged stock, on the road, left at sites. */
 export function StockAwayPage() {
@@ -233,16 +234,19 @@ function CheckModal({ r, onClose }: { r: Return; onClose: () => void }) {
   const refresh = useAwayRefresh();
   const [usable, setUsable] = useState(String(r.qty));
   const [note, setNote] = useState('');
+  const [bad, setBad] = useState('');
   const damaged = Math.round((r.qty - (Number(usable) || 0)) * 1000) / 1000;
-  const save = useMutation({ mutationFn: () => post(`/inv/returns/${r.id}/check`, { usable: Number(usable) || 0, damaged, note: note || undefined }), onSuccess: () => { refresh(); toast('ok', 'Return checked'); onClose(); } });
+  const tracked = !!r.item.serialTracked;
+  const save = useMutation({ mutationFn: () => post(`/inv/returns/${r.id}/check`, { usable: Number(usable) || 0, damaged, note: note || undefined, ...(tracked && damaged > 0 && { damagedSerials: splitSerials(bad) }) }), onSuccess: () => { refresh(); toast('ok', 'Return checked'); onClose(); } });
   return (
     <Modal open title={`Check return: ${r.item.name}`} onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={damaged < 0} onClick={() => save.mutate()}>Save</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={damaged < 0 || (tracked && damaged > 0 && !serialsOk(bad, damaged, true))} onClick={() => save.mutate()}>Save</Button></>}>
       <p className="text-sm text-slate-500">{qty(r.qty)} {r.item.unit} came back{r.project && ` from ${r.project.code}`}. Usable goes back on the shelf; the rest is kept as damaged until written off.</p>
       <div className="grid grid-cols-2 gap-4">
         <Field label={`Usable (${r.item.unit})`}><Input type="number" min={0} max={r.qty} value={usable} onChange={(e) => setUsable(e.target.value)} autoFocus /></Field>
         <Field label="Damaged"><Input value={damaged < 0 ? '—' : qty(damaged)} disabled /></Field>
       </div>
+      {tracked && damaged > 0 && <Field label="Serial numbers of the damaged units"><SerialBox label="Damaged serial numbers" need={damaged} optional value={bad} onChange={setBad} /></Field>}
       <Field label="Note"><Input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
       <ErrorText error={save.error} />
     </Modal>

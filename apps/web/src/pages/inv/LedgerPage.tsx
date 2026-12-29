@@ -7,6 +7,7 @@ import { useCan } from '../../lib/auth';
 import { downloadCsv, todayKey } from '../../lib/ops';
 import { MOVE, qty, useInvMeta, type MoveType } from '../../lib/inv';
 import { MovesTable } from './ItemsPage';
+import { SerialBox, serialsOk, splitSerials } from '../../components/serials';
 
 interface Ledger {
   items: Parameters<typeof MovesTable>[0]['moves'];
@@ -82,16 +83,17 @@ export function AdjustModal({ onClose, itemId: fixed }: { onClose: () => void; i
   const toast = useToast();
   const refresh = useStockRefresh();
   const def = meta?.warehouses.find((w) => w.isDefault)?.id ?? '';
-  const [f, setF] = useState({ warehouseId: '', itemId: fixed ?? '', dir: 'in', qty: '', unitCost: '', reason: '' });
+  const [f, setF] = useState({ warehouseId: '', itemId: fixed ?? '', dir: 'in', qty: '', unitCost: '', reason: '', serials: '' });
   const wh = f.warehouseId || def;
+  const tracked = !!meta?.items.find((i) => i.id === f.itemId)?.serialTracked;
   const save = useMutation({
-    mutationFn: () => post('/inv/adjust', { warehouseId: wh, itemId: f.itemId, qty: (f.dir === 'in' ? 1 : -1) * Number(f.qty), unitCost: f.dir === 'in' && f.unitCost !== '' ? Number(f.unitCost) : null, reason: f.reason }),
+    mutationFn: () => post('/inv/adjust', { warehouseId: wh, itemId: f.itemId, qty: (f.dir === 'in' ? 1 : -1) * Number(f.qty), unitCost: f.dir === 'in' && f.unitCost !== '' ? Number(f.unitCost) : null, reason: f.reason, ...(tracked && { serials: splitSerials(f.serials) }) }),
     onSuccess: () => { refresh(); toast('ok', 'Stock adjusted'); onClose(); },
   });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   return (
     <Modal open title="Adjust stock" onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.itemId || !(Number(f.qty) > 0) || f.reason.trim().length < 3} onClick={() => save.mutate()}>Save</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.itemId || !(Number(f.qty) > 0) || f.reason.trim().length < 3 || (tracked && !serialsOk(f.serials, Number(f.qty), true))} onClick={() => save.mutate()}>Save</Button></>}>
       <p className="text-sm text-slate-500">For opening stock, a physical count that differs, or something lost or found. Purchases go through a purchase order.</p>
       <Field label="Item"><Select value={f.itemId} onChange={set('itemId')} disabled={!!fixed}><option value="">Pick an item</option>{meta?.items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.sku})</option>)}</Select></Field>
       <Field label="Warehouse"><Select value={wh} onChange={set('warehouseId')}>{meta?.warehouses.filter((w) => w.active).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></Field>
@@ -99,6 +101,7 @@ export function AdjustModal({ onClose, itemId: fixed }: { onClose: () => void; i
         <Field label="Change"><Select value={f.dir} onChange={set('dir')}><option value="in">Add (+)</option><option value="out">Remove (−)</option></Select></Field>
         <Field label="Quantity"><Input type="number" min={0} value={f.qty} onChange={set('qty')} /></Field>
       </div>
+      {tracked && Number(f.qty) > 0 && <Field label={f.dir === 'in' ? 'Serial numbers of the units added' : 'Serial numbers of the units removed'}><SerialBox label="Serial numbers" need={Number(f.qty)} optional value={f.serials} onChange={(v) => setF({ ...f, serials: v })} /></Field>}
       {f.dir === 'in' && <Field label="Cost per unit (₹)" hint="Optional. Blends into the average cost, e.g. for opening stock."><Input type="number" min={0} value={f.unitCost} onChange={set('unitCost')} /></Field>}
       <Field label="Reason"><Input value={f.reason} onChange={set('reason')} placeholder="Opening stock, count on 20 Dec…" /></Field>
       <ErrorText error={save.error} />
@@ -111,12 +114,13 @@ function TransferModal({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const refresh = useStockRefresh();
   const open = meta?.warehouses.filter((w) => w.active) ?? [];
-  const [f, setF] = useState({ fromId: open[0]?.id ?? '', toId: open[1]?.id ?? '', itemId: '', qty: '', note: '' });
-  const save = useMutation({ mutationFn: () => post('/inv/transfer', { ...f, qty: Number(f.qty), note: f.note || undefined }), onSuccess: () => { refresh(); toast('ok', 'Stock moved'); onClose(); } });
+  const [f, setF] = useState({ fromId: open[0]?.id ?? '', toId: open[1]?.id ?? '', itemId: '', qty: '', note: '', serials: '' });
+  const tracked = !!meta?.items.find((i) => i.id === f.itemId)?.serialTracked;
+  const save = useMutation({ mutationFn: () => post('/inv/transfer', { fromId: f.fromId, toId: f.toId, itemId: f.itemId, qty: Number(f.qty), note: f.note || undefined, ...(tracked && { serials: splitSerials(f.serials) }) }), onSuccess: () => { refresh(); toast('ok', 'Stock moved'); onClose(); } });
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   return (
     <Modal open title="Move stock between warehouses" onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.itemId || !(Number(f.qty) > 0) || f.fromId === f.toId} onClick={() => save.mutate()}>Move</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!f.itemId || !(Number(f.qty) > 0) || f.fromId === f.toId || (tracked && !serialsOk(f.serials, Number(f.qty), true))} onClick={() => save.mutate()}>Move</Button></>}>
       {open.length < 2 ? <p className="text-sm text-slate-600">You have one warehouse. Add another in Inventory settings first.</p> : <>
         <div className="grid grid-cols-2 gap-4">
           <Field label="From"><Select value={f.fromId} onChange={set('fromId')}>{open.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></Field>
@@ -124,6 +128,7 @@ function TransferModal({ onClose }: { onClose: () => void }) {
         </div>
         <Field label="Item"><Select value={f.itemId} onChange={set('itemId')}><option value="">Pick an item</option>{meta?.items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.sku})</option>)}</Select></Field>
         <Field label="Quantity" hint="Only free stock can move; what is held for projects stays."><Input type="number" min={0} value={f.qty} onChange={set('qty')} /></Field>
+        {tracked && Number(f.qty) > 0 && <Field label="Serial numbers of the units moved"><SerialBox label="Serial numbers" need={Number(f.qty)} optional value={f.serials} onChange={(v) => setF({ ...f, serials: v })} /></Field>}
         <Field label="Note"><Input value={f.note} onChange={set('note')} /></Field>
       </>}
       <ErrorText error={save.error} />

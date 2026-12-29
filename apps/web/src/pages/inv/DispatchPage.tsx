@@ -5,6 +5,7 @@ import { Clock, Lock, MapPin, Package, Paperclip, Pencil, Phone, Truck } from 'l
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, cx, fmtDate, useToast } from '../../components/ui';
 import { get, patch, post } from '../../lib/api';
 import { useCan } from '../../lib/auth';
+import { SerialBox, serialsOk, splitSerials } from '../../components/serials';
 import { openFile, uploadDocument } from '../../lib/field';
 import { dateInput, shortDate, todayKey } from '../../lib/ops';
 import { DISPATCH_MODE, DISPATCH_STATUS, qty, useInvMeta, type Dispatch, type DispatchStatus } from '../../lib/inv';
@@ -96,7 +97,8 @@ export function DispatchCard({ d, showProject }: { d: Dispatch; showProject?: bo
   const can = useCan();
   const toast = useToast();
   const refresh = useDispatchRefresh();
-  const [modal, setModal] = useState<'edit' | 'deliver' | null>(null);
+  const [modal, setModal] = useState<'edit' | 'deliver' | 'leave' | null>(null);
+  const tracked = d.lines.some((l) => l.item.serialTracked);
   const move = useMutation({ mutationFn: (to: DispatchStatus) => post(`/inv/dispatches/${d.id}/status`, { to }), onSuccess: (_, to) => { refresh(); toast('ok', to === 'IN_TRANSIT' ? 'Marked as left' : to === 'CANCELLED' ? 'Dispatch cancelled' : 'Updated'); }, onError: (e) => toast('err', e.message) });
   const s = DISPATCH_STATUS[d.status];
   const manage = can('dispatch.manage');
@@ -125,13 +127,14 @@ export function DispatchCard({ d, showProject }: { d: Dispatch; showProject?: bo
       {manage && (
         <div className="mt-3 flex flex-wrap gap-2">
           {d.status === 'PACKING' && <Button variant="secondary" loading={move.isPending && move.variables === 'READY'} onClick={() => move.mutate('READY')}>Packed, ready</Button>}
-          {(d.status === 'PACKING' || d.status === 'READY') && <Button loading={move.isPending && move.variables === 'IN_TRANSIT'} onClick={() => move.mutate('IN_TRANSIT')}><Truck className="size-4" /> Left the warehouse</Button>}
+          {(d.status === 'PACKING' || d.status === 'READY') && <Button loading={move.isPending && move.variables === 'IN_TRANSIT'} onClick={() => (tracked ? setModal('leave') : move.mutate('IN_TRANSIT'))}><Truck className="size-4" /> Left the warehouse</Button>}
           {d.status === 'IN_TRANSIT' && <Button onClick={() => setModal('deliver')}>Delivered</Button>}
           {(d.status === 'PACKING' || d.status === 'READY') && <Button variant="ghost" loading={move.isPending && move.variables === 'CANCELLED'} onClick={() => confirm(`Cancel ${d.number}? The material stays held for the project.`) && move.mutate('CANCELLED')}>Cancel</Button>}
         </div>
       )}
       {modal === 'edit' && <ShippingModal d={d} onClose={() => setModal(null)} />}
       {modal === 'deliver' && <DeliverModal d={d} onClose={() => setModal(null)} />}
+      {modal === 'leave' && <LeaveModal d={d} onClose={() => setModal(null)} />}
     </Card>
   );
 }
@@ -173,6 +176,33 @@ function DeliverModal({ d, onClose }: { d: Dispatch; onClose: () => void }) {
       <Field label="Received by"><Input value={receivedBy} onChange={(e) => setReceivedBy(e.target.value)} placeholder="Name of the person at the site" /></Field>
       <Field label="Proof (signed challan or photo)" hint="Optional. PDF or image."><input type="file" accept="image/*,application/pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-sm" /></Field>
       <ErrorText error={save.error} />
+    </Modal>
+  );
+}
+
+/** A dispatch with serial-numbered items: the serials of the units actually loaded are recorded as it leaves. */
+function LeaveModal({ d, onClose }: { d: Dispatch; onClose: () => void }) {
+  const toast = useToast();
+  const refresh = useDispatchRefresh();
+  const lines = d.lines.filter((l) => l.item.serialTracked);
+  const [serials, setSerials] = useState<Record<string, string>>({});
+  const ready = lines.every((l) => serialsOk(serials[l.id] ?? '', l.qty));
+  const save = useMutation({
+    mutationFn: () => post(`/inv/dispatches/${d.id}/status`, { to: 'IN_TRANSIT', serials: lines.map((l) => ({ lineId: l.id, serials: splitSerials(serials[l.id] ?? '') })) }),
+    onSuccess: () => { refresh(); toast('ok', 'Marked as left'); onClose(); },
+  });
+  return (
+    <Modal open title={`${d.number} leaving`} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!ready} onClick={() => save.mutate()}><Truck className="size-4" /> Left the warehouse</Button></>}>
+      <div className="space-y-4">
+        <p className="text-sm text-slate-600">Scan or type the serial number of every unit loaded. They are recorded against this customer's site for warranty.</p>
+        {lines.map((l) => (
+          <Field key={l.id} label={`${l.item.name} · ${qty(l.qty)} ${l.item.unit}`}>
+            <SerialBox label={`${l.item.name} serial numbers`} need={l.qty} value={serials[l.id] ?? ''} onChange={(v) => setSerials({ ...serials, [l.id]: v })} />
+          </Field>
+        ))}
+        <ErrorText error={save.error} />
+      </div>
     </Modal>
   );
 }

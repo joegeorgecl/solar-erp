@@ -1,12 +1,13 @@
 import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { MoveType, Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, NotEquals, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, NotEquals, ValidateIf } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { dayStart } from '../common/dates';
 import { plain } from '../common/decimal';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { today } from '../ops/workflow';
+import { moveSerials, serialsIn } from './serials';
 import { allocateArrivals, applyMove, averageIn, ensureInventoryDefaults, freeQty, q3 } from './stock';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -19,6 +20,7 @@ class AdjustDto {
   @IsNumber({ maxDecimalPlaces: 3 }) @NotEquals(0) qty: number; // + found / opening stock, − lost / counted short
   @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) unitCost?: number | null; // for stock coming in: moves the average cost
   @IsString() @MinLength(3) @MaxLength(300) reason: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serials?: string[];
 }
 
 class TransferDto {
@@ -27,6 +29,7 @@ class TransferDto {
   @IsUUID() itemId: string;
   @IsNumber({ maxDecimalPlaces: 3 }) @Min(0.001) qty: number;
   @IsOptional() @IsString() @MaxLength(300) note?: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serials?: string[];
 }
 
 class ReturnDto {
@@ -40,6 +43,7 @@ class ReturnDto {
 class CheckDto {
   @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) usable: number;
   @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) damaged: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) damagedSerials?: string[];
   @IsOptional() @IsString() @MaxLength(300) note?: string;
 }
 
@@ -48,6 +52,7 @@ class ScrapDto {
   @IsUUID() itemId: string;
   @IsNumber({ maxDecimalPlaces: 3 }) @Min(0.001) qty: number;
   @IsString() @MinLength(3) @MaxLength(300) reason: string;
+  @IsOptional() @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) serials?: string[];
 }
 
 class LedgerQuery {
@@ -115,6 +120,8 @@ export class StockController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await this.checkRefs(tx, dto.warehouseId, dto.itemId);
       const item = await tx.item.findUniqueOrThrow({ where: { id: dto.itemId } });
+      if (dto.qty > 0) await serialsIn(tx, auth.companyId, item, dto.qty, dto.serials, { warehouseId: dto.warehouseId, required: false, note: dto.reason.trim() });
+      else await moveSerials(tx, auth.companyId, item, -dto.qty, dto.serials, { exact: false, from: ['IN_STOCK'], where: { warehouseId: dto.warehouseId }, to: { status: 'WRITTEN_OFF', warehouseId: null, note: dto.reason.trim() }, place: 'at this warehouse' });
       if (dto.qty > 0 && dto.unitCost != null) await averageIn(tx, dto.itemId, dto.qty, dto.unitCost);
       await applyMove(tx, {
         companyId: auth.companyId, warehouseId: dto.warehouseId, itemId: dto.itemId, type: 'ADJUSTMENT', qty: dto.qty,
@@ -134,6 +141,7 @@ export class StockController {
       await this.checkRefs(tx, dto.toId, dto.itemId);
       const [from, to, item] = await Promise.all([tx.warehouse.findUniqueOrThrow({ where: { id: dto.fromId } }), tx.warehouse.findUniqueOrThrow({ where: { id: dto.toId } }), tx.item.findUniqueOrThrow({ where: { id: dto.itemId } })]);
       if (dto.qty > (await freeQty(tx, dto.fromId, dto.itemId))) throw new BadRequestException(`Only ${await freeQty(tx, dto.fromId, dto.itemId)} ${item.unit} of ${item.name} is free at ${from.name}`);
+      await moveSerials(tx, auth.companyId, item, dto.qty, dto.serials, { exact: false, from: ['IN_STOCK'], where: { warehouseId: dto.fromId }, to: { status: 'IN_STOCK', warehouseId: dto.toId }, place: `at ${from.name}` });
       const base = { companyId: auth.companyId, itemId: dto.itemId, unitCost: num(item.avgCost), note: dto.note?.trim() || null, userId: auth.id };
       await applyMove(tx, { ...base, warehouseId: dto.fromId, type: 'TRANSFER_OUT', qty: -dto.qty, reference: `To ${to.name}` });
       await applyMove(tx, { ...base, warehouseId: dto.toId, type: 'TRANSFER_IN', qty: dto.qty, reference: `From ${from.name}` });
@@ -151,7 +159,7 @@ export class StockController {
       plain(await tx.stockReturn.findMany({
         where: status === 'checked' ? { status: 'CHECKED' } : { status: 'PENDING' },
         orderBy: { createdAt: status === 'checked' ? 'desc' : 'asc' }, take: 200,
-        include: { item: { select: { id: true, sku: true, name: true, unit: true } }, warehouse: { select: { name: true } }, project: { select: { id: true, code: true, name: true } }, createdBy: { select: { name: true } }, checkedBy: { select: { name: true } } },
+        include: { item: { select: { id: true, sku: true, name: true, unit: true, serialTracked: true } }, warehouse: { select: { name: true } }, project: { select: { id: true, code: true, name: true } }, createdBy: { select: { name: true } }, checkedBy: { select: { name: true } } },
       })),
     );
   }
@@ -174,6 +182,12 @@ export class StockController {
       if (r.status !== 'PENDING') throw new BadRequestException('This return is already checked');
       if (Math.abs(q3(dto.usable + dto.damaged) - num(r.qty)) > 0.0005) throw new BadRequestException(`Usable and damaged must add up to the ${num(r.qty)} ${r.item.unit} that came back`);
       const base = { companyId: auth.companyId, warehouseId: r.warehouseId, itemId: r.itemId, projectId: r.projectId, unitCost: num(r.item.avgCost), reference: r.project?.code ?? 'Return', note: dto.note?.trim() || r.reason, userId: auth.id };
+      if (r.item.serialTracked) {
+        // Units that came back from a site wait as RETURNED: the damaged ones are named, the rest go back on the shelf.
+        await moveSerials(tx, auth.companyId, r.item, dto.damaged, dto.damagedSerials, { exact: false, from: ['RETURNED'], where: { warehouseId: r.warehouseId }, to: { status: 'DAMAGED' }, place: 'waiting at this warehouse' });
+        const back = await tx.itemSerial.findMany({ where: { itemId: r.itemId, status: 'RETURNED', warehouseId: r.warehouseId, ...(r.projectId && { projectId: r.projectId }) }, take: Math.floor(dto.usable), orderBy: { updatedAt: 'asc' }, select: { id: true } });
+        if (back.length) await tx.itemSerial.updateMany({ where: { id: { in: back.map((x) => x.id) } }, data: { status: 'IN_STOCK', projectId: null, dispatchId: null } });
+      }
       if (dto.usable > 0) await applyMove(tx, { ...base, type: 'RETURN', qty: dto.usable });
       if (dto.damaged > 0) await applyMove(tx, { ...base, type: 'DAMAGED', qty: dto.damaged });
       await tx.stockReturn.update({ where: { id }, data: { status: 'CHECKED', usable: dto.usable, damaged: dto.damaged, checkNote: dto.note?.trim() || null, checkedById: auth.id, checkedAt: new Date() } });
@@ -189,6 +203,7 @@ export class StockController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await this.checkRefs(tx, dto.warehouseId, dto.itemId);
       const item = await tx.item.findUniqueOrThrow({ where: { id: dto.itemId } });
+      await moveSerials(tx, auth.companyId, item, dto.qty, dto.serials, { exact: false, from: ['DAMAGED'], where: { warehouseId: dto.warehouseId }, to: { status: 'WRITTEN_OFF', warehouseId: null, note: dto.reason.trim() }, place: 'at this warehouse' });
       await applyMove(tx, { companyId: auth.companyId, warehouseId: dto.warehouseId, itemId: dto.itemId, type: 'SCRAP', qty: -dto.qty, unitCost: num(item.avgCost), note: dto.reason.trim(), userId: auth.id });
       return { ok: true };
     });
@@ -292,8 +307,10 @@ export class StockController {
         const d = need.get(i.id);
         const forecast = q3(d?.qty ?? 0);
         const min = num(i.minStock);
-        const toBuy = Math.max(0, Math.ceil(forecast + min - free - onOrder));
-        return { id: i.id, sku: i.sku, name: i.name, brand: i.brand, category: i.category, unit: i.unit, avgCost: num(i.avgCost), reorderQty: num(i.reorderQty), forecast, fromQuotes: q3(d?.fromQuotes ?? 0), projects: d?.projects.size ?? 0, free: q3(free), onOrder: q3(onOrder), min, toBuy };
+        const short = Math.max(0, Math.ceil(forecast + min - free - onOrder));
+        const moq = num(i.minOrderQty);
+        const toBuy = short > 0 ? Math.max(short, Math.ceil(moq)) : 0; // never below what the vendor will sell
+        return { id: i.id, sku: i.sku, name: i.name, brand: i.brand, category: i.category, unit: i.unit, avgCost: num(i.avgCost), reorderQty: num(i.reorderQty), minOrderQty: moq || null, gstRate: i.gstRate ? num(i.gstRate) : null, forecast, fromQuotes: q3(d?.fromQuotes ?? 0), projects: d?.projects.size ?? 0, free: q3(free), onOrder: q3(onOrder), min, toBuy };
       }).filter((r) => r.forecast > 0 || r.toBuy > 0).sort((a, b) => b.toBuy - a.toBuy || b.forecast - a.forecast);
       return plain({ rows, projectsCounted: projects.length, withDemand: rows.filter((r) => r.forecast > 0).length, toBuy: rows.filter((r) => r.toBuy > 0).length });
     });

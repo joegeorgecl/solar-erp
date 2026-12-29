@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { CheckCircle2, ClipboardList, Lock, Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react';
@@ -8,10 +8,11 @@ import { rupees } from '../../lib/ops';
 import { qty, useInvMeta, type Dispatch } from '../../lib/inv';
 import { DispatchCard, useDispatchRefresh } from './DispatchPage';
 import { kitQty, useKits } from './KitsPage';
+import { SERIAL_STATUS, type SerialStatus } from '../../components/serials';
 
 interface Material {
   id: string; itemId: string; qty: number; reserved: number; dispatched: number; returned: number; leftOnSite: number; note: string | null;
-  item: { id: string; sku: string; name: string; brand: string | null; unit: string; avgCost: number };
+  item: { id: string; sku: string; name: string; brand: string | null; unit: string; avgCost: number; serialTracked: boolean };
   free: number; short: number; onSite: number; packing: number;
 }
 interface Data {
@@ -22,6 +23,7 @@ interface Data {
   warehouses: { id: string; name: string; isDefault: boolean }[];
   suggest: { item: { id: string; sku: string; name: string; unit: string }; qty: number }[];
   gate: string[] | null;
+  serials: { id: string; serial: string; status: SerialStatus; itemId: string; dispatch: { number: string } | null }[];
   cost: number;
   can: { edit: boolean; dispatch: boolean; site: boolean };
 }
@@ -117,6 +119,28 @@ export default function MaterialsTab({ projectId }: { projectId: string }) {
         </Card>
       )}
 
+      {data.serials.length > 0 && (
+        <Card className="p-5">
+          <h3 className="text-sm font-semibold">Serial numbers at this site</h3>
+          <p className="text-xs text-slate-500">Every serial-numbered unit sent here, for warranty claims.</p>
+          <div className="mt-3 space-y-3">
+            {[...new Set(data.serials.map((x) => x.itemId))].map((itemId) => {
+              const list = data.serials.filter((x) => x.itemId === itemId);
+              const name = data.materials.find((m) => m.itemId === itemId)?.item.name ?? 'Item';
+              return (
+                <div key={itemId}>
+                  <div className="text-sm font-medium">{name} <span className="font-normal text-slate-500">· {list.filter((x) => x.status === 'DISPATCHED').length} at site</span></div>
+                  <div className="mt-1 flex flex-wrap gap-1.5">{list.map((x) => (
+                    <span key={x.id} title={[SERIAL_STATUS[x.status].label, x.dispatch?.number].filter(Boolean).join(' · ')}
+                      className={cx('rounded-md px-2 py-0.5 font-mono text-xs ring-1 ring-inset', x.status === 'DISPATCHED' ? 'bg-slate-50 text-slate-700 ring-slate-200' : 'bg-amber-50 text-amber-800 ring-amber-200 line-through')}>{x.serial}</span>
+                  ))}</div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
       {modal === 'edit' && <BoqModal data={data} onClose={() => setModal(null)} />}
       {(modal === 'leftover' || modal === 'return') && <SiteModal kind={modal} data={data} onClose={() => setModal(null)} />}
     </div>
@@ -199,21 +223,37 @@ function SiteModal({ kind, data, onClose }: { kind: 'leftover' | 'return'; data:
   const rows = data.materials.filter((m) => m.onSite > 0);
   const [v, setV] = useState<Record<string, string>>(Object.fromEntries(rows.map((m) => [m.id, kind === 'leftover' ? String(m.leftOnSite) : String(m.leftOnSite || '')])));
   const [reason, setReason] = useState('');
+  const [picked, setPicked] = useState<Record<string, string[]>>({}); // returns: which serials are coming back
+  const atSite = (m: Material) => data.serials.filter((x) => x.itemId === m.itemId && x.status === 'DISPATCHED');
+  const tooMany = kind === 'return' && rows.some((m) => (picked[m.id]?.length ?? 0) > (Number(v[m.id]) || 0));
   const save = useMutation({
-    mutationFn: () => post(`/inv/projects/${data.project.id}/materials/${kind}`, { lines: rows.map((m) => ({ materialId: m.id, qty: Number(v[m.id]) || 0 })), ...(kind === 'return' && { reason: reason || undefined }) }),
+    mutationFn: () => post(`/inv/projects/${data.project.id}/materials/${kind}`, { lines: rows.map((m) => ({ materialId: m.id, qty: Number(v[m.id]) || 0, ...(kind === 'return' && picked[m.id]?.length && { serials: picked[m.id] }) })), ...(kind === 'return' && { reason: reason || undefined }) }),
     onSuccess: () => { refresh(); toast('ok', kind === 'return' ? 'Sent back; the store will check it' : 'Saved'); onClose(); },
   });
   return (
     <Modal open title={kind === 'leftover' ? 'Material left over at the site' : 'Send material back'} onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={kind === 'return' && !rows.some((m) => Number(v[m.id]) > 0)} onClick={() => save.mutate()}>{kind === 'return' ? 'Send back' : 'Save'}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={(kind === 'return' && !rows.some((m) => Number(v[m.id]) > 0)) || tooMany} onClick={() => save.mutate()}>{kind === 'return' ? 'Send back' : 'Save'}</Button></>}>
       <p className="text-sm text-slate-500">{kind === 'leftover' ? 'What was sent but not used, still at the site. It shows under Stock away until it comes back.' : 'What is coming back to the warehouse now. The store checks it and sorts usable from damaged.'}</p>
       <table className="w-full text-sm">
         <thead className="text-xs text-slate-500"><tr><th className="pb-2 text-left font-medium">Item</th><th className="pb-2 text-right font-medium">At site</th><th className="w-28 pb-2 text-right font-medium">{kind === 'leftover' ? 'Left over' : 'Coming back'}</th></tr></thead>
         <tbody>{rows.map((m) => (
-          <tr key={m.id} className="border-t border-slate-100">
-            <td className="py-2">{m.item.name}</td><td className="py-2 text-right tabular-nums">{qty(m.onSite)} {m.item.unit}</td>
-            <td className="py-2 pl-3"><Input type="number" min={0} max={m.onSite} aria-label={m.item.name} value={v[m.id]} onChange={(e) => setV({ ...v, [m.id]: e.target.value })} className="text-right" /></td>
-          </tr>
+          <Fragment key={m.id}>
+            <tr className="border-t border-slate-100">
+              <td className="py-2">{m.item.name}</td><td className="py-2 text-right tabular-nums">{qty(m.onSite)} {m.item.unit}</td>
+              <td className="py-2 pl-3"><Input type="number" min={0} max={m.onSite} aria-label={m.item.name} value={v[m.id]} onChange={(e) => setV({ ...v, [m.id]: e.target.value })} className="text-right" /></td>
+            </tr>
+            {kind === 'return' && Number(v[m.id]) > 0 && atSite(m).length > 0 && (
+              <tr><td colSpan={3} className="pb-3">
+                <div className="text-xs text-slate-500">Which units? (tick up to {qty(Number(v[m.id]))})</div>
+                <div className="mt-1 flex flex-wrap gap-1.5">{atSite(m).map((x) => {
+                  const on = picked[m.id]?.includes(x.serial) ?? false;
+                  return <button key={x.id} type="button" onClick={() => setPicked({ ...picked, [m.id]: on ? picked[m.id].filter((y) => y !== x.serial) : [...(picked[m.id] ?? []), x.serial] })}
+                    className={cx('rounded-md px-2 py-0.5 font-mono text-xs ring-1 ring-inset', on ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-slate-700 ring-slate-300 hover:bg-slate-50')}>{x.serial}</button>;
+                })}</div>
+                {(picked[m.id]?.length ?? 0) > (Number(v[m.id]) || 0) && <div className="mt-0.5 text-xs text-amber-700">More units ticked than are coming back</div>}
+              </td></tr>
+            )}
+          </Fragment>
         ))}</tbody>
       </table>
       {kind === 'return' && <Field label="Why"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Unused after installation" /></Field>}

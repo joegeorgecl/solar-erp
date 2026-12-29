@@ -123,6 +123,8 @@ model Company {
   regions       Region[]
   leads         Lead[]
 
+  itemSerials ItemSerial[]
+
   @@map("companies")
 }
 
@@ -980,6 +982,8 @@ model Project {
   forms          FormResponse[]
   workOrders     WorkOrder[]
 
+  serials ItemSerial[]
+
   @@unique([companyId, code])
   @@index([companyId, status])
   @@map("projects")
@@ -1184,6 +1188,8 @@ model Warehouse {
   returns    StockReturn[]
   projects   Project[]
 
+  serials ItemSerial[]
+
   @@unique([companyId, code])
   @@map("warehouses")
 }
@@ -1195,22 +1201,27 @@ enum ItemStatus {
 }
 
 model Item {
-  id         String     @id @default(uuid()) @db.Uuid
-  companyId  String     @map("company_id") @db.Uuid
-  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  sku        String
-  name       String
-  brand      String?
-  category   String?
-  unit       String     @default("Nos")
-  hsn        String?
-  avgCost    Decimal    @default(0) @map("avg_cost") @db.Decimal(14, 2) // weighted average purchase cost, excl. tax
-  minStock   Decimal    @default(0) @map("min_stock") @db.Decimal(12, 3) // alert below this (per warehouse)
-  reorderQty Decimal    @default(0) @map("reorder_qty") @db.Decimal(12, 3) // usual quantity to buy
-  status     ItemStatus @default(ACTIVE)
-  notes      String?
-  createdAt  DateTime   @default(now()) @map("created_at")
-  updatedAt  DateTime   @updatedAt @map("updated_at")
+  id            String     @id @default(uuid()) @db.Uuid
+  companyId     String     @map("company_id") @db.Uuid
+  company       Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  sku           String
+  name          String
+  brand         String?
+  category      String?
+  unit          String     @default("Nos")
+  hsn           String?
+  model         String? // model / spec, e.g. "660W TOPCon"
+  gstRate       Decimal?   @map("gst_rate") @db.Decimal(5, 2) // default tax on purchase lines
+  minOrderQty   Decimal?   @map("min_order_qty") @db.Decimal(12, 3) // the vendor's smallest order
+  barcode       String? // scanned / printed barcode or the vendor's material code
+  serialTracked Boolean    @default(false) @map("serial_tracked") // every unit carries a serial number
+  avgCost       Decimal    @default(0) @map("avg_cost") @db.Decimal(14, 2) // weighted average purchase cost, excl. tax
+  minStock      Decimal    @default(0) @map("min_stock") @db.Decimal(12, 3) // alert below this (per warehouse)
+  reorderQty    Decimal    @default(0) @map("reorder_qty") @db.Decimal(12, 3) // usual quantity to buy
+  status        ItemStatus @default(ACTIVE)
+  notes         String?
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
 
   products  Product[]
   stock     StockLevel[]
@@ -1219,6 +1230,7 @@ model Item {
   materials ProjectMaterial[]
   dispLines DispatchLine[]
   returns   StockReturn[]
+  serials   ItemSerial[]
 
   @@unique([companyId, sku])
   @@index([companyId, name])
@@ -1340,6 +1352,8 @@ model PurchaseOrder {
   updatedAt    DateTime  @updatedAt @map("updated_at")
   lines        PoLine[]
 
+  serials ItemSerial[]
+
   @@unique([companyId, number])
   @@index([companyId, status])
   @@map("purchase_orders")
@@ -1420,6 +1434,8 @@ model Dispatch {
   createdBy    User?          @relation("DispatchCreator", fields: [createdById], references: [id], onDelete: SetNull)
   createdAt    DateTime       @default(now()) @map("created_at")
   lines        DispatchLine[]
+
+  serials ItemSerial[]
 
   @@unique([companyId, number])
   @@index([companyId, status])
@@ -1834,4 +1850,43 @@ model BoqKit {
 
   @@unique([companyId, name])
   @@map("boq_kits")
+}
+
+enum SerialStatus {
+  IN_STOCK // in a warehouse, usable
+  DISPATCHED // went to a project site
+  RETURNED // back from a site, waiting to be checked
+  DAMAGED
+  WRITTEN_OFF // lost, scrapped or otherwise gone
+}
+
+/**
+ * One unit of a serial-tracked item (a panel, an inverter), from receipt to the site it went to.
+ */
+model ItemSerial {
+  id           String         @id @default(uuid()) @db.Uuid
+  companyId    String         @map("company_id") @db.Uuid
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  itemId       String         @map("item_id") @db.Uuid
+  item         Item           @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  serial       String
+  status       SerialStatus   @default(IN_STOCK)
+  warehouseId  String?        @map("warehouse_id") @db.Uuid
+  warehouse    Warehouse?     @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  projectId    String?        @map("project_id") @db.Uuid
+  project      Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  poId         String?        @map("po_id") @db.Uuid
+  po           PurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
+  dispatchId   String?        @map("dispatch_id") @db.Uuid
+  dispatch     Dispatch?      @relation(fields: [dispatchId], references: [id], onDelete: SetNull)
+  receivedAt   DateTime?      @map("received_at")
+  dispatchedAt DateTime?      @map("dispatched_at")
+  note         String?
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  @@unique([companyId, itemId, serial])
+  @@index([companyId, serial])
+  @@index([companyId, projectId])
+  @@map("item_serials")
 }
