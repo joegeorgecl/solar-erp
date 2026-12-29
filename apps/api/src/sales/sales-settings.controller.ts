@@ -1,9 +1,10 @@
 import { plain } from '../common/decimal';
 import { FORMULA_VARIABLES } from '../common/formula';
 import { GST_CATEGORIES } from './leads.controller';
-import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { Type } from 'class-transformer';
 import { Prisma } from '@prisma/client';
-import { ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayUnique, IsArray, ValidateNested, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { dayKey, startOfDay, todayRange } from '../common/dates';
 import { audit, ensureIds } from '../company/helpers';
@@ -14,6 +15,15 @@ import { leadScope } from './scope';
 
 const COLORS = ['slate', 'blue', 'cyan', 'indigo', 'violet', 'amber', 'green', 'red'];
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
+
+class KsebSectionRow {
+  @IsString() @MaxLength(10) code: string;
+  @IsString() @MaxLength(120) name: string;
+}
+
+class KsebSectionsDto {
+  @IsArray() @ArrayMaxSize(5000) @ValidateNested({ each: true }) @Type(() => KsebSectionRow) rows: KsebSectionRow[];
+}
 
 class StageDto {
   @IsString() @MinLength(1) name: string;
@@ -77,6 +87,37 @@ export class SalesSettingsController {
         gstCategories: GST_CATEGORIES,
         formulaVariables: FORMULA_VARIABLES,
       });
+    });
+  }
+
+  // ── KSEB sections ──
+  /** The whole list (about 750 rows), so screens can show the section name as the number is typed. */
+  @Get('kseb-sections')
+  ksebSections(@Auth() auth: AuthContext) {
+    return this.prisma.tenant(auth.companyId, (tx) => tx.ksebSection.findMany({ orderBy: { name: 'asc' }, select: { code: true, name: true } }));
+  }
+
+  /** Replace the list, e.g. from a newer KSEB file. */
+  @Put('kseb-sections')
+  @RequirePermissions('sales.settings')
+  replaceKsebSections(@Auth() auth: AuthContext, @Body() dto: KsebSectionsDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const seen = new Map<string, string>();
+      const problems: string[] = [];
+      dto.rows.forEach((r, i) => {
+        const code = r.code.trim().padStart(4, '0');
+        const name = r.name.trim().replace(/\s+/g, ' ');
+        if (!/^\d{4}$/.test(code)) problems.push(`Row ${i + 1}: "${r.code}" is not a 4-digit code`);
+        else if (!name) problems.push(`Row ${i + 1}: the name is empty`);
+        else if (seen.has(code) && seen.get(code) !== name) problems.push(`Code ${code} is given twice (${seen.get(code)}, ${name})`);
+        else seen.set(code, name);
+      });
+      if (problems.length) throw new BadRequestException(problems.slice(0, 20));
+      if (!seen.size) throw new BadRequestException('The list is empty');
+      await tx.ksebSection.deleteMany();
+      await tx.ksebSection.createMany({ data: [...seen].map(([code, name]) => ({ companyId: auth.companyId, code, name })) });
+      await audit(tx, auth, 'kseb_sections.replace', 'kseb_section', undefined, { count: seen.size });
+      return { count: seen.size };
     });
   }
 

@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import { DEFAULT_ROLES } from '../common/permissions';
 import { ensureSalesDefaults } from '../sales/defaults';
+import { KSEB_SECTIONS } from '../sales/kseb-sections';
 
 export interface NewCompany {
   code: string;
@@ -38,6 +39,7 @@ export async function provisionCompany(db: PrismaClient, input: NewCompany) {
       },
     });
     await ensureSalesDefaults(tx, c.id);
+    await tx.ksebSection.createMany({ data: KSEB_SECTIONS.map(([code, name]) => ({ companyId: c.id, code, name })) });
     await tx.auditLog.create({
       data: { companyId: c.id, action: 'company.create', entity: 'company', entityId: c.id, data: { admin: user.email } },
     });

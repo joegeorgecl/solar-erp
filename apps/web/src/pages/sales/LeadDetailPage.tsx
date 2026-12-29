@@ -9,6 +9,7 @@ import { del, get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
 import { CALL_OUTCOMES, followUpLabel, fromLocalInput, productLabel, showCustom, stageColor, toLocalInput, useSalesMeta, waLink, type Activity, type CustomFieldDef, type Intent, type LeadDetail, type Task } from '../../lib/sales';
 import CustomFieldInput, { toFormValue } from './CustomFieldInput';
+import { SectionBox } from '../../components/kseb';
 import { mapLink, openFile, uploadDocument } from '../../lib/field';
 import { ScheduleVisitModal, startCall, VisitDetailModal, VisitStatusBadge } from '../../components/field';
 import { STATUS, money } from '../../lib/quotes';
@@ -134,9 +135,9 @@ export default function LeadDetailPage() {
         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <div>
-            Same phone number as:{' '}
+            Possible duplicate:{' '}
             {l.duplicates.map((d, i) => (
-              <span key={d.id}>{i > 0 && ', '}<Link to={`/sales/leads/${d.id}`} className="font-medium underline">{d.code} {d.name}</Link> ({d.stage.name})</span>
+              <span key={d.id}>{i > 0 && ', '}<Link to={`/sales/leads/${d.id}`} className="font-medium underline">{d.code} {d.name}</Link> ({d.stage.name}; same {d.consumerNumber && d.consumerNumber === l.consumerNumber ? (d.phone === l.phone ? 'phone and consumer number' : 'consumer number') : 'phone'})</span>
             ))}
           </div>
         </div>
@@ -163,6 +164,9 @@ export default function LeadDetailPage() {
                 <Row icon={Phone} label="Phone">{l.phone}{l.altPhone && <span className="text-slate-500"> · {l.altPhone}</span>}</Row>
                 {l.email && <Row icon={Mail} label="Email"><a className="text-brand-700 hover:underline" href={`mailto:${l.email}`}>{l.email}</a></Row>}
                 <Row icon={MapPin} label="Location">{[l.address, l.city, l.pincode].filter(Boolean).join(', ') || '—'}{l.region && <span className="text-slate-500"> · {l.region.name}</span>}</Row>
+                <Row icon={Zap} label="KSEB consumer number">
+                  {l.consumerNumber ? <div className="flex flex-wrap items-center gap-2"><span className="font-mono">{l.consumerNumber}</span><SectionBox value={l.consumerNumber} compact /></div> : <span className="text-slate-400">Not added yet</span>}
+                </Row>
                 <Row icon={Sparkles} label="Requirement">{l.requirement || '—'}</Row>
                 <Grid items={[['Source', l.source?.name], ['Est. value', l.estimatedValue != null ? inr(l.estimatedValue) : null], ['Assigned to', l.assignedTo?.name ?? 'Unassigned'], ['Last activity', l.lastActivityAt ? fmtDate(l.lastActivityAt) : null]]} />
                 {l.lostReason && <Row icon={AlertTriangle} label="Lost reason">{l.lostReason}</Row>}
@@ -700,6 +704,10 @@ function ToolsPanel({ lead: l, onCloseOrder, onSaved }: { lead: LeadDetail; onCl
             <CardHead icon={Handshake} title="Order closure"
               action={can('leads.edit') && l.stage.kind === 'OPEN' && !l.closurePending && <Button onClick={onCloseOrder}><Handshake className="size-4" /> Close order</Button>} />
             {won && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">The order is closed{l.customerCode && <> · customer code <b className="font-mono">{l.customerCode}</b></>}.</p>}
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+              <span className="text-slate-500">KSEB consumer number:</span>
+              {l.consumerNumber ? <><span className="font-mono">{l.consumerNumber}</span><SectionBox value={l.consumerNumber} compact /></> : <span className="text-amber-700">Not added. Add it with Edit lead.</span>}
+            </div>
             {l.closurePending && <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">Waiting for an approver. <Link to="/sales/approvals" className="underline">See approvals</Link></p>}
             {closureFields.length ? (
               <>

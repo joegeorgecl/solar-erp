@@ -1,7 +1,8 @@
+import { cleanConsumerNumber } from './defaults';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsDateString, IsIn, IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDateString, IsEmail, IsIn, IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { Auth, AuthContext, RequireModule } from '../common/auth';
 import { todayRange } from '../common/dates';
 import { ownsKey } from '../common/files.controller';
@@ -48,6 +49,9 @@ class CheckOutDto {
   @IsOptional() @IsUUID() stageId?: string;
   @IsOptional() @nullable() @IsDateString() nextFollowUpAt?: string | null;
   @IsOptional() @IsIn(INTENTS) intent?: (typeof INTENTS)[number];
+  /** Filled in on a site survey: the KSEB consumer number and the customer's email. */
+  @IsOptional() @nullable() @IsString() @MaxLength(30) consumerNumber?: string | null;
+  @IsOptional() @nullable() @IsEmail() email?: string | null;
 }
 
 class CancelDto {
@@ -66,7 +70,7 @@ class VisitQuery {
 }
 
 export const visitInclude = {
-  lead: { select: { id: true, code: true, name: true, phone: true, address: true, city: true, intent: true, siteLat: true, siteLng: true, stageId: true } },
+  lead: { select: { id: true, code: true, name: true, phone: true, email: true, address: true, city: true, intent: true, siteLat: true, siteLng: true, stageId: true, consumerNumber: true, sectionCode: true } },
   assignedTo: { select: { id: true, name: true, phone: true } },
   createdBy: { select: { id: true, name: true } },
 } satisfies Prisma.VisitInclude;
@@ -271,6 +275,12 @@ export class VisitsController {
       if (dto.remark?.trim()) data.latestRemark = dto.remark.trim();
       if (dto.nextFollowUpAt !== undefined) data.nextFollowUpAt = dto.nextFollowUpAt ? new Date(dto.nextFollowUpAt) : null;
       if (dto.intent) data.intent = dto.intent;
+      if (dto.consumerNumber !== undefined) {
+        const c = cleanConsumerNumber(dto.consumerNumber);
+        data.consumerNumber = c?.consumerNumber ?? null;
+        data.sectionCode = c?.sectionCode ?? null;
+      }
+      if (dto.email !== undefined) data.email = dto.email?.trim().toLowerCase() || null;
       await tx.lead.update({ where: { id: v.leadId }, data });
       if (dto.stageId && dto.stageId !== v.lead.stageId) {
         const [from, to] = await Promise.all([tx.leadStage.findUnique({ where: { id: v.lead.stageId } }), tx.leadStage.findUnique({ where: { id: dto.stageId } })]);

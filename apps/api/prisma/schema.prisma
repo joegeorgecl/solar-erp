@@ -74,6 +74,7 @@ model Company {
   users         User[]
   customFields  CustomField[]
   leadDocuments LeadDocument[]
+  ksebSections  KsebSection[]
   products      Product[]
   quotes        Quote[]
   approvals     ApprovalRequest[]
@@ -381,6 +382,9 @@ model Lead {
   gstCategory       String?           @map("gst_category")
   gstin             String?
   customerCode      String?           @map("customer_code") // given when the order closes
+  // KSEB electricity connection
+  consumerNumber    String?        @map("consumer_number") // digits only
+  sectionCode       String?        @map("section_code") // digits 3-6 of the consumer number
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
   activities        LeadActivity[]
@@ -395,8 +399,21 @@ model Lead {
   @@index([companyId, stageId])
   @@index([companyId, assignedToId])
   @@index([companyId, phone])
+  @@index([companyId, consumerNumber])
   @@index([companyId, nextFollowUpAt])
   @@map("leads")
+}
+
+/// A KSEB electrical section. The section code is digits 3-6 of a consumer number.
+model KsebSection {
+  id        String  @id @default(uuid()) @db.Uuid
+  companyId String  @map("company_id") @db.Uuid
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code      String // 4 digits
+  name      String
+
+  @@unique([companyId, code])
+  @@map("kseb_sections")
 }
 
 /// A paper on a lead's document checklist (Aadhaar, electricity bill…). One file per name.

@@ -86,6 +86,8 @@ export interface Lead {
   gstCategory: string | null;
   gstin: string | null;
   customerCode: string | null;
+  consumerNumber: string | null;
+  sectionCode: string | null;
 }
 
 export interface SystemProduct { id: string; name: string; brand: string | null; capacityKw: number | null; systemType: string | null }
@@ -124,7 +126,8 @@ export interface Task {
 export interface LeadDetail extends Lead {
   activities: Activity[];
   tasks: Task[];
-  duplicates: { id: string; code: string; name: string; stage: { name: string }; createdAt: string }[];
+  duplicates: { id: string; code: string; name: string; phone: string; consumerNumber: string | null; stage: { name: string }; createdAt: string }[];
+  ksebSection: { code: string; name: string } | null;
   quotes: { id: string; number: string; title: string | null; status: import('./quotes').QuoteStatus; total: number; createdAt: string }[];
   project: { id: string; code: string; status: import('./ops').ProjectStatus } | null;
   visits: { id: string; purpose: string; status: import('./field').VisitStatus; scheduledAt: string; checkInAt: string | null; checkOutAt: string | null; checkInDistance: number | null; outcome: string | null; photos: string[]; assignedTo: { id: string; name: string } | null }[];

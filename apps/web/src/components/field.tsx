@@ -9,6 +9,7 @@ import { CALL_OUTCOMES, fromLocalInput, toLocalInput, useSalesMeta, type Intent 
 import { directionsLink, distLabel, FAR_M, fileUrl, mapLink, uploadPhoto, VISIT_OUTCOMES, VISIT_PURPOSES, VISIT_STATUS, type Visit } from '../lib/field';
 import { LeadPicker } from '../pages/sales/QuoteEditorPage';
 import { Badge, Button, cx, ErrorText, Field, fmtDate, Input, Modal, Select, Spinner, useToast } from './ui';
+import { ConsumerNumberField, consumerDigits, SectionBox } from './kseb';
 
 const textarea = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100';
 
@@ -140,7 +141,14 @@ export function VisitDetailModal({ id, onClose }: { id: string | null; onClose: 
                 </Info>
               )}
               {v.createdBy && <Info label="Scheduled by">{v.createdBy.name}</Info>}
+              {v.lead.email && <Info label="Customer email">{v.lead.email}</Info>}
             </dl>
+            {(v.lead.consumerNumber || /survey/i.test(v.purpose)) && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-slate-500">KSEB consumer number:</span>
+                {v.lead.consumerNumber ? <><span className="font-mono">{v.lead.consumerNumber}</span><SectionBox value={v.lead.consumerNumber} compact /></> : <span className="text-amber-700">Not added yet. Fill it in when checking out.</span>}
+              </div>
+            )}
             {v.notes && <p className="rounded-lg bg-slate-50 p-3 text-slate-700">{v.notes}</p>}
             {v.outcome && <div><span className="font-medium">{v.outcome}</span>{v.remark && <p className="mt-1 whitespace-pre-line text-slate-700">{v.remark}</p>}</div>}
             {v.cancelReason && <p className="text-slate-600">Cancelled: {v.cancelReason}</p>}
@@ -191,9 +199,18 @@ export function CheckOutModal({ visit, stages, onClose, onDone, gps }: { visit: 
   const [intent, setIntent] = useState<Intent | ''>('');
   const [next, setNext] = useState('');
   const [photoError, setPhotoError] = useState('');
+  const [consumer, setConsumer] = useState('');
+  const [email, setEmail] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const survey = !!visit && /survey/i.test(visit.purpose);
 
-  useEffect(() => { if (visit) { setOutcome(''); setRemark(''); setPhotos([]); setStageId(''); setIntent(''); setNext(''); setPhotoError(''); save.reset(); } }, [visit?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (visit) {
+      setOutcome(''); setRemark(''); setPhotos([]); setStageId(''); setIntent(''); setNext(''); setPhotoError('');
+      setConsumer(visit.lead.consumerNumber ?? ''); setEmail(visit.lead.email ?? ''); save.reset();
+    }
+  }, [visit?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const consumerBad = survey && !!consumer.trim() && !/^\d{6,16}$/.test(consumerDigits(consumer));
 
   const save = useMutation({
     mutationFn: async () => {
@@ -201,6 +218,7 @@ export function CheckOutModal({ visit, stages, onClose, onDone, gps }: { visit: 
       return post(`/sales/visits/${visit!.id}/check-out`, {
         ...(here ?? {}), outcome, remark: remark || undefined, photos,
         stageId: stageId || undefined, intent: intent || undefined, nextFollowUpAt: next ? fromLocalInput(next) : undefined,
+        ...(survey && { consumerNumber: consumerDigits(consumer) || null, email: email.trim() || null }),
       });
     },
     onSuccess: onDone,
@@ -226,7 +244,7 @@ export function CheckOutModal({ visit, stages, onClose, onDone, gps }: { visit: 
 
   return (
     <Modal open={!!visit} title={visit ? `Check out: ${visit.lead.name}` : ''} onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Not yet</Button><Button disabled={!outcome || uploading > 0} loading={save.isPending} onClick={() => save.mutate()}>Check out</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>Not yet</Button><Button disabled={!outcome || uploading > 0 || consumerBad} loading={save.isPending} onClick={() => save.mutate()}>Check out</Button></>}>
       <Field label="How did it go?" group>
         <div className="flex flex-wrap gap-2">
           {VISIT_OUTCOMES.map((o) => (
@@ -235,6 +253,14 @@ export function CheckOutModal({ visit, stages, onClose, onDone, gps }: { visit: 
           ))}
         </div>
       </Field>
+      {survey && (
+        <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Site survey: electricity connection</div>
+          <ConsumerNumberField value={consumer} onChange={setConsumer} />
+          <Field label="Customer email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" /></Field>
+          {consumerBad && <p className="text-sm text-red-600">The consumer number should be 6 to 16 digits.</p>}
+        </div>
+      )}
       <Field label="Notes"><textarea rows={3} className={textarea} value={remark} onChange={(e) => setRemark(e.target.value)} placeholder="What did you see, what did the customer say?" /></Field>
       <Field label="Photos" hint="Roof, meter, site, documents. Up to 6." group>
         <div className="flex flex-wrap items-center gap-2">

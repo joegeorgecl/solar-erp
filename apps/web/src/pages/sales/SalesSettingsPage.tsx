@@ -2,22 +2,23 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, Pencil, Plus, Shuffle, Star, Trash2 } from 'lucide-react';
 import { Badge, Button, Card, CheckList, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, cx, useToast } from '../../components/ui';
-import { del, get, patch, post } from '../../lib/api';
+import { del, get, patch, post, put } from '../../lib/api';
+import { useKsebSections } from '../../components/kseb';
 import { STAGE_COLORS, stageColor, useSalesMeta, type CustomFieldDef, type Source, type Stage, type StageKind } from '../../lib/sales';
 
 type Rule = { id: string; name: string; sourceId: string | null; regionId: string | null; userIds: string[]; active: boolean; sortOrder: number };
 
 export default function SalesSettingsPage() {
-  const [tab, setTab] = useState<'stages' | 'sources' | 'rules' | 'fields' | 'quotes' | 'closing'>('stages');
+  const [tab, setTab] = useState<'stages' | 'sources' | 'rules' | 'fields' | 'quotes' | 'closing' | 'kseb'>('stages');
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader title="Sales settings" subtitle="Set up how leads move through your sales process." />
-      <div className="mb-6 flex gap-1 border-b border-slate-200">
-        {([['stages', 'Stages'], ['sources', 'Lead sources'], ['rules', 'Assignment rules'], ['fields', 'Custom fields'], ['quotes', 'Quotes'], ['closing', 'Order closing']] as const).map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)} className={cx('-mb-px border-b-2 px-4 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{l}</button>
+      <div className="mb-6 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200">
+        {([['stages', 'Stages'], ['sources', 'Lead sources'], ['rules', 'Assignment rules'], ['fields', 'Custom fields'], ['quotes', 'Quotes'], ['closing', 'Order closing'], ['kseb', 'KSEB sections']] as const).map(([k, l]) => (
+          <button key={k} onClick={() => setTab(k)} className={cx('-mb-px shrink-0 border-b-2 px-4 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{l}</button>
         ))}
       </div>
-      {tab === 'stages' ? <Stages /> : tab === 'sources' ? <Sources /> : tab === 'rules' ? <Rules /> : tab === 'fields' ? <CustomFields /> : tab === 'quotes' ? <QuoteSettings /> : <ClosingSettings />}
+      {tab === 'stages' ? <Stages /> : tab === 'sources' ? <Sources /> : tab === 'rules' ? <Rules /> : tab === 'fields' ? <CustomFields /> : tab === 'quotes' ? <QuoteSettings /> : tab === 'kseb' ? <KsebSections /> : <ClosingSettings />}
     </div>
   );
 }
@@ -395,5 +396,66 @@ function ClosingSettings() {
       <ErrorText error={save.error} />
       <div className="flex justify-end"><Button disabled={!form} loading={save.isPending} onClick={() => save.mutate()}>Save</Button></div>
     </Card>
+  );
+}
+
+/**
+ * The KSEB section list used to name the section from a consumer number (digits 3 to 6).
+ * Replace it by copying the two columns (name and code) from Excel and pasting them here.
+ */
+function KsebSections() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data: list } = useKsebSections();
+  const [q, setQ] = useState('');
+  const [pasting, setPasting] = useState(false);
+  const [text, setText] = useState('');
+
+  // Each line: a section name and its code, in any column order, separated by tabs (Excel) or a comma.
+  // A serial-number column is fine: the code is the last number on the line. A heading line has no number and is skipped.
+  const rows = text.split(/\r?\n/).flatMap((line) => {
+    const cells = (line.includes('\t') ? line.split('\t') : line.split(/,(?=[^,]*$)/)).map((c) => c.trim()).filter(Boolean);
+    const nums = cells.filter((c) => /^\d{1,4}$/.test(c));
+    const name = cells.filter((c) => !/^\d+$/.test(c)).join(' ');
+    return nums.length && name ? [{ code: nums[nums.length - 1].padStart(4, '0'), name }] : [];
+  });
+  const save = useMutation({
+    mutationFn: () => put<{ count: number }>('/sales/kseb-sections', { rows }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ['kseb-sections'] }); setPasting(false); setText(''); toast('ok', `${r.count} sections saved`); },
+  });
+
+  if (!list) return <Spinner />;
+  const t = q.trim().toLowerCase();
+  const shown = t ? list.filter((s) => s.name.toLowerCase().includes(t) || s.code.includes(t)) : list;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-2xl text-sm text-slate-500">
+          {list.length} sections. When a KSEB consumer number is typed on a lead or a site survey, digits 3 to 6 are the section code and the section name is shown beside it,
+          so staff can check that the number is right.
+        </p>
+        <Button variant="secondary" onClick={() => { save.reset(); setPasting(true); }}>Replace list</Button>
+      </div>
+      <div className="w-72"><Input placeholder="Search name or code" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <Card className="max-h-[480px] overflow-y-auto">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase tracking-wider text-slate-500"><tr><th className="px-4 py-2">Code</th><th className="px-4 py-2">Section</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {shown.slice(0, 300).map((s) => <tr key={s.code}><td className="px-4 py-1.5 font-mono">{s.code}</td><td className="px-4 py-1.5">{s.name}</td></tr>)}
+          </tbody>
+        </table>
+        {shown.length > 300 && <p className="px-4 py-2 text-xs text-slate-500">Showing 300 of {shown.length}. Search to find others.</p>}
+        {!shown.length && <p className="px-4 py-6 text-center text-sm text-slate-500">No section matches.</p>}
+      </Card>
+
+      <Modal open={pasting} wide title="Replace the KSEB section list" onClose={() => setPasting(false)}
+        footer={<><Button variant="secondary" onClick={() => setPasting(false)}>Cancel</Button><Button disabled={!rows.length} loading={save.isPending} onClick={() => save.mutate()}>Replace with {rows.length} sections</Button></>}>
+        <p className="text-sm text-slate-600">In Excel, select the section names and codes (both columns, with or without the heading) and copy. Paste them below. The whole list is replaced; leads keep their consumer numbers.</p>
+        <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Adimali / Adimaly\t5617\nAdoor\t4609'}
+          className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
+        {text.trim() && <p className="text-sm text-slate-500">{rows.length} sections read{rows[0] && <>, e.g. {rows[0].code} {rows[0].name}</>}.</p>}
+        <ErrorText error={save.error} />
+      </Modal>
+    </div>
   );
 }

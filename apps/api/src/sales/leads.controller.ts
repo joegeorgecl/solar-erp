@@ -12,7 +12,7 @@ import { nextCode } from '../common/numbering';
 import { checkCustom, cleanCustom, leadFields } from './custom-fields';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { ensureIds } from '../company/helpers';
-import { normalizePhone } from './defaults';
+import { cleanConsumerNumber, normalizePhone } from './defaults';
 import { notify } from '../common/notify';
 import { assertCanMoveTo } from './closing';
 import { leadScope } from './scope';
@@ -53,6 +53,8 @@ class LeadFields {
   @IsOptional() @nullable() @IsUUID() inverterProductId?: string | null;
   // Billing
   @IsOptional() @nullable() @IsIn(GST_CATEGORIES) gstCategory?: string | null;
+  /** KSEB consumer number; the section is looked up from digits 3-6. */
+  @IsOptional() @nullable() @IsString() @MaxLength(30) consumerNumber?: string | null;
   @IsOptional() @nullable() @Matches(/^[0-9]{2}[A-Z0-9]{13}$/i, { message: 'GSTIN should be 15 letters and digits, like 32ABCDE1234F1Z5' }) gstin?: string | null;
 }
 
@@ -204,15 +206,16 @@ export class LeadsController {
       });
       // Other leads with the same phone, so duplicates are easy to spot.
       const duplicates = await tx.lead.findMany({
-        where: { AND: [await leadScope(tx, auth), { phone: lead.phone, id: { not: lead.id } }] },
-        select: { id: true, code: true, name: true, stage: { select: { name: true } }, createdAt: true },
+        where: { AND: [await leadScope(tx, auth), { id: { not: lead.id } }, { OR: [{ phone: lead.phone }, ...(lead.consumerNumber ? [{ consumerNumber: lead.consumerNumber }] : [])] }] },
+        select: { id: true, code: true, name: true, phone: true, consumerNumber: true, stage: { select: { name: true } }, createdAt: true },
         take: 10,
       });
       // Calculated fields use the accepted quote, or else the newest one.
       const quote = await tx.quote.findFirst({ where: { leadId: id, status: { notIn: ['DECLINED', 'REJECTED'] } }, orderBy: [{ decidedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }], select: { total: true, capacityKw: true, status: true } });
       const best = (await tx.quote.findFirst({ where: { leadId: id, status: 'ACCEPTED' }, select: { total: true, capacityKw: true } })) ?? quote;
       const calculated = calculateFields(await leadFields(tx), lead, best);
-      return plain({ ...lead, duplicates, calculated });
+      const ksebSection = lead.sectionCode ? await tx.ksebSection.findUnique({ where: { companyId_code: { companyId: auth.companyId, code: lead.sectionCode } }, select: { code: true, name: true } }) : null;
+      return plain({ ...lead, duplicates, calculated, ksebSection });
     });
   }
 
@@ -535,7 +538,7 @@ export class LeadsController {
           { code: { contains: s, mode: 'insensitive' } },
           { email: { contains: s, mode: 'insensitive' } },
           { city: { contains: s, mode: 'insensitive' } },
-          ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : []),
+          ...(digits.length >= 3 ? [{ phone: { contains: digits } }, { consumerNumber: { contains: digits } }] : []),
         ],
       });
     }
@@ -565,6 +568,11 @@ export class LeadsController {
     }
     if (data.email) data.email = String(data.email).toLowerCase();
     if (data.gstin) data.gstin = String(data.gstin).toUpperCase();
+    if ('consumerNumber' in data) {
+      const c = cleanConsumerNumber(data.consumerNumber);
+      data.consumerNumber = c?.consumerNumber ?? null;
+      data.sectionCode = c?.sectionCode ?? null;
+    }
     return data;
   }
 

@@ -8,11 +8,12 @@ import {
   fromLocalInput, productLabel, ROOF_TYPES, SEGMENTS, SUBSIDIES, SYSTEM_TYPES, toLocalInput, useSalesMeta, INTENT_STYLE, type Intent, type Lead,
 } from '../../lib/sales';
 import CustomFieldInput, { toFormValue } from './CustomFieldInput';
+import { ConsumerNumberField, consumerDigits } from '../../components/kseb';
 
 type Form = {
   name: string; dial: string; phone: string; altPhone: string; email: string; sourceId: string; intent: Intent;
   segment: string; systemType: string; capacityKw: string; roofType: string; panelProductId: string; inverterProductId: string;
-  city: string; regionId: string; address: string; pincode: string;
+  city: string; regionId: string; address: string; pincode: string; consumerNumber: string;
   monthlyBill: string; monthlyUnits: string; subsidy: string; loanNeeded: '' | 'yes' | 'no'; estimatedValue: string; requirement: string; gstCategory: string; gstin: string;
   assignedToId: string; remark: string; nextFollowUpAt: string;
 };
@@ -40,7 +41,7 @@ const fromLead = (l?: Lead): Form => ({
   name: s(l?.name), ...splitPhone(l?.phone), altPhone: s(l?.altPhone), email: s(l?.email), sourceId: s(l?.sourceId), intent: l?.intent ?? 'WARM',
   segment: l ? s(l.segment) : 'Residential', systemType: l ? s(l.systemType) : 'On-grid', capacityKw: s(l?.capacityKw), roofType: s(l?.roofType),
   panelProductId: s(l?.panelProductId), inverterProductId: s(l?.inverterProductId),
-  city: s(l?.city), regionId: s(l?.regionId), address: s(l?.address), pincode: s(l?.pincode),
+  city: s(l?.city), regionId: s(l?.regionId), address: s(l?.address), pincode: s(l?.pincode), consumerNumber: s(l?.consumerNumber),
   monthlyBill: s(l?.monthlyBill), monthlyUnits: s(l?.monthlyUnits), subsidy: s(l?.subsidy), loanNeeded: l?.loanNeeded == null ? '' : l.loanNeeded ? 'yes' : 'no',
   estimatedValue: s(l?.estimatedValue), requirement: s(l?.requirement), gstCategory: s(l?.gstCategory), gstin: s(l?.gstin),
   assignedToId: 'auto', remark: '', nextFollowUpAt: toLocalInput(l?.nextFollowUpAt ?? null),
@@ -78,6 +79,7 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
         segment: opt(form.segment), systemType: opt(form.systemType), capacityKw: n(form.capacityKw), roofType: opt(form.roofType),
         panelProductId: form.panelProductId || null, inverterProductId: form.inverterProductId || null,
         city: opt(form.city), regionId: form.regionId || null, address: opt(form.address), pincode: opt(form.pincode),
+        consumerNumber: consumerDigits(form.consumerNumber) || null,
         monthlyBill: n(form.monthlyBill), monthlyUnits: n(form.monthlyUnits), subsidy: opt(form.subsidy), loanNeeded: form.loanNeeded === '' ? null : form.loanNeeded === 'yes',
         estimatedValue: n(form.estimatedValue), requirement: opt(form.requirement), gstCategory: form.gstCategory || null, gstin: opt(form.gstin),
         nextFollowUpAt: fromLocalInput(form.nextFollowUpAt),
@@ -111,6 +113,7 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
       if (form.phone.replace(/\D/g, '').length < 6) return 'Enter the phone number';
     }
     if (i === 1 && form.capacityKw && !(Number(form.capacityKw) > 0)) return 'Capacity should be a number of kW, like 3';
+    if (i === 1 && form.consumerNumber.trim() && !/^\d{6,16}$/.test(consumerDigits(form.consumerNumber))) return 'The KSEB consumer number should be 6 to 16 digits';
     if (i === 2 && form.gstin && !/^[0-9]{2}[A-Z0-9]{13}$/i.test(form.gstin.trim())) return 'GSTIN should be 15 letters and digits';
     return '';
   }
@@ -247,6 +250,7 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
                     </Select>
                   </Field>
                 </div>
+                <ConsumerNumberField value={form.consumerNumber} onChange={(v) => { setStepError(''); setForm({ ...form, consumerNumber: v }); }} />
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="City / town"><Input value={form.city} onChange={set('city')} /></Field>
                   <Field label="Region">

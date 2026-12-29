@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Prisma, PrismaClient, StageKind } from '@prisma/client';
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -36,4 +37,15 @@ export async function ensureSalesDefaults(db: Db, companyId: string) {
 export function normalizePhone(p: string) {
   const t = p.trim();
   return (t.startsWith('+') ? '+' : '') + t.replace(/\D/g, '');
+}
+
+/**
+ * A KSEB consumer number, digits only, or null when empty. Spaces and dashes are dropped.
+ * Throws a plain message when it can't be one. The section code is digits 3-6.
+ */
+export function cleanConsumerNumber(v: string | null | undefined): { consumerNumber: string; sectionCode: string } | null {
+  if (v === null || v === undefined || !String(v).trim()) return null;
+  const digits = String(v).replace(/[\s-]/g, '');
+  if (!/^\d{6,16}$/.test(digits)) throw new BadRequestException('The consumer number should be 6 to 16 digits (usually 13)');
+  return { consumerNumber: digits, sectionCode: digits.slice(2, 6) };
 }

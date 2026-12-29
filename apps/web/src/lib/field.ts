@@ -8,7 +8,7 @@ export type VisitStatus = 'SCHEDULED' | 'CHECKED_IN' | 'COMPLETED' | 'CANCELLED'
 export interface Visit {
   id: string;
   leadId: string;
-  lead: { id: string; code: string; name: string; phone: string; address: string | null; city: string | null; intent: Intent; siteLat: number | null; siteLng: number | null; stageId: string };
+  lead: { id: string; code: string; name: string; phone: string; email: string | null; address: string | null; city: string | null; intent: Intent; siteLat: number | null; siteLng: number | null; stageId: string; consumerNumber: string | null; sectionCode: string | null };
   assignedToId: string | null;
   assignedTo: { id: string; name: string; phone: string | null } | null;
   createdBy: { id: string; name: string } | null;
