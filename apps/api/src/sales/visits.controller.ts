@@ -2,7 +2,7 @@ import { cleanConsumerNumber } from './defaults';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsDateString, IsEmail, IsIn, IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsDateString, IsObject, IsEmail, IsIn, IsInt, IsLatitude, IsLongitude, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { Auth, AuthContext, RequireModule } from '../common/auth';
 import { todayRange } from '../common/dates';
 import { ownsKey } from '../common/files.controller';
@@ -11,6 +11,7 @@ import { PrismaService, Tx } from '../prisma/prisma.service';
 import { notify } from '../common/notify';
 import { assertCanMoveTo } from './closing';
 import { leadScope } from './scope';
+import { assertRequiredForms, formsFor, saveResponse } from '../forms/forms';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 const INTENTS = ['HOT', 'WARM', 'COLD'] as const;
@@ -89,6 +90,12 @@ export async function visitScope(tx: Tx, auth: AuthContext): Promise<Prisma.Visi
 const fmt = (tz: string, d: Date) =>
   new Intl.DateTimeFormat('en-IN', { timeZone: tz, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(d);
 
+class AnswersDto {
+  @IsObject() answers: Record<string, unknown>;
+}
+
+const isSurvey = (purpose: string) => /survey/i.test(purpose);
+
 @Controller('sales/visits')
 @RequireModule('sales')
 export class VisitsController {
@@ -151,6 +158,45 @@ export class VisitsController {
       const stages = await tx.leadStage.findMany({ orderBy: { sortOrder: 'asc' }, select: { id: true, name: true, color: true, kind: true } });
       return { today, overdue, stages };
     });
+  }
+
+  /** Every site survey form filled in for a lead, newest first (shown on the lead's Tools). */
+  @Get('lead/:leadId/forms')
+  leadForms(@Auth() auth: AuthContext, @Param('leadId', ParseUUIDPipe) leadId: string) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      await this.checkLead(tx, auth, leadId);
+      return tx.formResponse.findMany({
+        where: { leadId, visitId: { not: null } },
+        include: { filledBy: { select: { id: true, name: true } }, visit: { select: { id: true, purpose: true, scheduledAt: true, status: true } } },
+        orderBy: { updatedAt: 'desc' },
+      });
+    });
+  }
+
+  /** The survey forms for this visit: which ones to fill, and what has been filled. */
+  @Get(':id/forms')
+  forms(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const v = await this.findVisible(tx, auth, id);
+      if (!isSurvey(v.purpose)) return { templates: [], responses: [], canFill: false };
+      return { ...(await formsFor(tx, { visitId: id }, 'SURVEY')), canFill: this.mayFill(auth, v) };
+    });
+  }
+
+  @Post(':id/forms/:templateId')
+  fillForm(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('templateId', ParseUUIDPipe) templateId: string, @Body() dto: AnswersDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const v = await this.findVisible(tx, auth, id);
+      if (!isSurvey(v.purpose)) throw new BadRequestException('Forms are filled on site survey visits');
+      if (!this.mayFill(auth, v)) throw new ForbiddenException(v.status === 'SCHEDULED' ? 'Check in first' : 'You cannot fill in this form');
+      return saveResponse(tx, auth.companyId, auth.id, templateId, { visitId: id, leadId: v.leadId }, 'SURVEY', undefined, dto.answers);
+    });
+  }
+
+  /** The person on the visit once they have checked in; a manager any time after. */
+  private mayFill(auth: AuthContext, v: { status: string; assignedToId: string | null }) {
+    if (v.status !== 'CHECKED_IN' && v.status !== 'COMPLETED') return false;
+    return v.assignedToId === auth.id || auth.permissions.has('visits.manage');
   }
 
   @Get(':id')
@@ -251,6 +297,7 @@ export class VisitsController {
       const v = await this.findVisible(tx, auth, id);
       if (v.status !== 'CHECKED_IN') throw new BadRequestException('Check in first');
       if (v.assignedToId !== auth.id) throw new ForbiddenException('Only the person who checked in can check out');
+      if (isSurvey(v.purpose)) await assertRequiredForms(tx, { visitId: id }, 'SURVEY');
       const photos = dto.photos ?? [];
       if (photos.some((k) => !ownsKey(auth.companyId, k) || !k.includes('/visit/'))) throw new BadRequestException('Unknown photo');
       const now = new Date();

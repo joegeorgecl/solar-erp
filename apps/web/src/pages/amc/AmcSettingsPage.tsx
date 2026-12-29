@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FormTemplates } from '../../components/FormDesigner';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { Pencil, Plus } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Spinner, Table, useToast } from '../../components/ui';
@@ -40,6 +41,10 @@ export function AmcSettingsPage() {
 
       <TypeList kind="type" title="Service ticket types" subtitle="The kinds of service visit a ticket can be. Only types marked “in packages” can be counted as AMC visits." items={data.types} />
       <TypeList kind="issue" title="Issue categories" subtitle="What is wrong, as the customer or technician reports it. Used to spot repeat faults." items={data.issues} />
+      <section>
+        <h2 className="mb-2 font-medium">Service forms</h2>
+        <FormTemplates appliesTo="SERVICE" types={data.types.filter((t) => t.active !== false).map((t) => ({ key: t.key, name: t.name }))} />
+      </section>
       <Rules rules={data.rules} />
 
       {pkg && <PackageModal pkg={pkg === 'new' ? null : pkg} types={data.types} onClose={() => setPkg(null)} />}

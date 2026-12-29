@@ -10,6 +10,7 @@ import { directionsLink, distLabel, FAR_M, fileUrl, mapLink, uploadPhoto, VISIT_
 import { LeadPicker } from '../pages/sales/QuoteEditorPage';
 import { Badge, Button, cx, ErrorText, Field, fmtDate, Input, Modal, Select, Spinner, useToast } from './ui';
 import { ConsumerNumberField, consumerDigits, SectionBox } from './kseb';
+import { FormsPanel } from './forms';
 
 const textarea = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100';
 
@@ -146,13 +147,19 @@ export function VisitDetailModal({ id, onClose }: { id: string | null; onClose: 
             {(v.lead.consumerNumber || /survey/i.test(v.purpose)) && (
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-slate-500">KSEB consumer number:</span>
-                {v.lead.consumerNumber ? <><span className="font-mono">{v.lead.consumerNumber}</span><SectionBox value={v.lead.consumerNumber} compact /></> : <span className="text-amber-700">Not added yet. Fill it in when checking out.</span>}
+                {v.lead.consumerNumber ? <><span className="font-mono">{v.lead.consumerNumber}</span><SectionBox value={v.lead.consumerNumber} compact /></> : <span className="text-amber-700">Not added yet.{v.status !== 'COMPLETED' && ' Fill it in when checking out.'}</span>}
               </div>
             )}
             {v.notes && <p className="rounded-lg bg-slate-50 p-3 text-slate-700">{v.notes}</p>}
             {v.outcome && <div><span className="font-medium">{v.outcome}</span>{v.remark && <p className="mt-1 whitespace-pre-line text-slate-700">{v.remark}</p>}</div>}
             {v.cancelReason && <p className="text-slate-600">Cancelled: {v.cancelReason}</p>}
             {v.photos.length > 0 && <div className="flex flex-wrap gap-2">{v.photos.map((k) => <Photo key={k} k={k} />)}</div>}
+            {/survey/i.test(v.purpose) && v.status !== 'CANCELLED' && (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Survey forms</div>
+                {v.status === 'SCHEDULED' ? <p className="text-slate-500">The forms can be filled in after checking in at the site.</p> : <FormsPanel base={`/sales/visits/${v.id}`} />}
+              </div>
+            )}
             {v.status !== 'COMPLETED' && v.status !== 'CANCELLED' && (
               <a href={directionsLink(v.lead)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-600 hover:underline"><Navigation className="size-4" /> Directions</a>
             )}

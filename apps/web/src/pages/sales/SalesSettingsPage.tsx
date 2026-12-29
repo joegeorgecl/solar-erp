@@ -4,21 +4,22 @@ import { ArrowDown, ArrowUp, Pencil, Plus, Shuffle, Star, Trash2 } from 'lucide-
 import { Badge, Button, Card, CheckList, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, cx, useToast } from '../../components/ui';
 import { del, get, patch, post, put } from '../../lib/api';
 import { useKsebSections } from '../../components/kseb';
+import { FormTemplates } from '../../components/FormDesigner';
 import { STAGE_COLORS, stageColor, useSalesMeta, type CustomFieldDef, type Source, type Stage, type StageKind } from '../../lib/sales';
 
 type Rule = { id: string; name: string; sourceId: string | null; regionId: string | null; userIds: string[]; active: boolean; sortOrder: number };
 
 export default function SalesSettingsPage() {
-  const [tab, setTab] = useState<'stages' | 'sources' | 'rules' | 'fields' | 'quotes' | 'closing' | 'kseb'>('stages');
+  const [tab, setTab] = useState<'stages' | 'sources' | 'rules' | 'fields' | 'quotes' | 'closing' | 'kseb' | 'forms'>('stages');
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader title="Sales settings" subtitle="Set up how leads move through your sales process." />
       <div className="mb-6 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200">
-        {([['stages', 'Stages'], ['sources', 'Lead sources'], ['rules', 'Assignment rules'], ['fields', 'Custom fields'], ['quotes', 'Quotes'], ['closing', 'Order closing'], ['kseb', 'KSEB sections']] as const).map(([k, l]) => (
+        {([['stages', 'Stages'], ['sources', 'Lead sources'], ['rules', 'Assignment rules'], ['fields', 'Custom fields'], ['quotes', 'Quotes'], ['closing', 'Order closing'], ['forms', 'Survey forms'], ['kseb', 'KSEB sections']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={cx('-mb-px shrink-0 border-b-2 px-4 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{l}</button>
         ))}
       </div>
-      {tab === 'stages' ? <Stages /> : tab === 'sources' ? <Sources /> : tab === 'rules' ? <Rules /> : tab === 'fields' ? <CustomFields /> : tab === 'quotes' ? <QuoteSettings /> : tab === 'kseb' ? <KsebSections /> : <ClosingSettings />}
+      {tab === 'stages' ? <Stages /> : tab === 'sources' ? <Sources /> : tab === 'rules' ? <Rules /> : tab === 'fields' ? <CustomFields /> : tab === 'quotes' ? <QuoteSettings /> : tab === 'kseb' ? <KsebSections /> : tab === 'forms' ? <FormTemplates appliesTo="SURVEY" /> : <ClosingSettings />}
     </div>
   );
 }

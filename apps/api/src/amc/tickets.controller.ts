@@ -1,12 +1,13 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma, ServiceTicket, TicketPriority, TicketStatus } from '@prisma/client';
-import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { plain } from '../common/decimal';
 import { ownsKey } from '../common/files.controller';
 import { notify, usersWithPermission } from '../common/notify';
 import { nextCode } from '../common/numbering';
 import { PrismaService, Tx } from '../prisma/prisma.service';
+import { assertRequiredForms, formsFor, saveResponse } from '../forms/forms';
 import { addDays, ensureServiceDefaults, OPEN_TICKET, raiseDueVisits, ticketEvent, todayUtc } from './amc';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -49,6 +50,10 @@ class AssignDto {
 
 class NoteDto {
   @IsString() @MinLength(3) @MaxLength(1000) note: string;
+}
+
+class AnswersDto {
+  @IsObject() answers: Record<string, unknown>;
 }
 
 class CloseDto {
@@ -330,11 +335,38 @@ export class TicketsController {
     });
   }
 
+  /** The service forms for this ticket's type, and what has been filled. */
+  @Get(':id/forms')
+  forms(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const t = await this.load(tx, auth, id);
+      return { ...(await formsFor(tx, { ticketId: id }, 'SERVICE', t.typeKey)), canFill: this.mayFill(auth, t) };
+    });
+  }
+
+  @Post(':id/forms/:templateId')
+  fillForm(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('templateId', ParseUUIDPipe) templateId: string, @Body() dto: AnswersDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const t = await this.load(tx, auth, id);
+      if (!this.mayFill(auth, t)) throw new ForbiddenException('You cannot fill in this form now');
+      const project = await tx.project.findUnique({ where: { id: t.projectId }, select: { leadId: true } });
+      return saveResponse(tx, auth.companyId, auth.id, templateId, { ticketId: id, leadId: project?.leadId ?? null }, 'SERVICE', t.typeKey, dto.answers);
+    });
+  }
+
+  /** The person on the ticket while it is open; someone who assigns tickets, also after it is closed. */
+  private mayFill(auth: AuthContext, t: ServiceTicket) {
+    if (t.status === 'CANCELLED') return false;
+    if (auth.permissions.has('tickets.assign')) return true;
+    return t.assignedToId === auth.id && OPEN.includes(t.status);
+  }
+
   @Post(':id/close')
   close(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CloseDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const t = await this.load(tx, auth, id);
       if (!this.rights(auth, t).close) throw new BadRequestException('You cannot close this ticket');
+      await assertRequiredForms(tx, { ticketId: id }, 'SERVICE', t.typeKey);
       const files = dto.files ?? [];
       if (files.some((k) => !ownsKey(auth.companyId, k))) throw new BadRequestException('Upload the photos again');
       await tx.serviceTicket.update({ where: { id }, data: { status: 'CLOSED', resolution: dto.resolution.trim(), closeFiles: files, closedAt: new Date(), closedById: auth.id, rescheduleNote: null } });

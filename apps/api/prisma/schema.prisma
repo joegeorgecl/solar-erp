@@ -75,6 +75,8 @@ model Company {
   customFields  CustomField[]
   leadDocuments LeadDocument[]
   ksebSections  KsebSection[]
+  formTemplates FormTemplate[]
+  formResponses FormResponse[]
   products      Product[]
   quotes        Quote[]
   approvals     ApprovalRequest[]
@@ -153,6 +155,7 @@ model User {
   regions            UserRegion[]
   assignedLeads      Lead[]                 @relation("LeadAssignee")
   leadDocuments      LeadDocument[]         @relation("LeadDocUploader")
+  formResponses      FormResponse[]         @relation("FormFiller")
   createdLeads       Lead[]                 @relation("LeadCreator")
   activities         LeadActivity[]
   tasks              Task[]                 @relation("TaskAssignee")
@@ -383,8 +386,8 @@ model Lead {
   gstin             String?
   customerCode      String?           @map("customer_code") // given when the order closes
   // KSEB electricity connection
-  consumerNumber    String?        @map("consumer_number") // digits only
-  sectionCode       String?        @map("section_code") // digits 3-6 of the consumer number
+  consumerNumber    String?           @map("consumer_number") // digits only
+  sectionCode       String?           @map("section_code") // digits 3-6 of the consumer number
   createdAt         DateTime          @default(now()) @map("created_at")
   updatedAt         DateTime          @updatedAt @map("updated_at")
   activities        LeadActivity[]
@@ -394,6 +397,7 @@ model Lead {
   approvals         ApprovalRequest[]
   project           Project?
   documents         LeadDocument[]
+  forms             FormResponse[]
 
   @@unique([companyId, code])
   @@index([companyId, stageId])
@@ -695,33 +699,34 @@ enum VisitStatus {
 
 /// A planned trip to a customer's site. Check-in and check-out record where the person was.
 model Visit {
-  id              String      @id @default(uuid()) @db.Uuid
-  companyId       String      @map("company_id") @db.Uuid
-  company         Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  leadId          String      @map("lead_id") @db.Uuid
-  lead            Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  assignedToId    String?     @map("assigned_to_id") @db.Uuid
-  assignedTo      User?       @relation("VisitAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdById     String?     @map("created_by_id") @db.Uuid
-  createdBy       User?       @relation("VisitCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  scheduledAt     DateTime    @map("scheduled_at")
+  id              String         @id @default(uuid()) @db.Uuid
+  companyId       String         @map("company_id") @db.Uuid
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  leadId          String         @map("lead_id") @db.Uuid
+  lead            Lead           @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  assignedToId    String?        @map("assigned_to_id") @db.Uuid
+  assignedTo      User?          @relation("VisitAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdById     String?        @map("created_by_id") @db.Uuid
+  createdBy       User?          @relation("VisitCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  scheduledAt     DateTime       @map("scheduled_at")
   purpose         String // Site survey, Demo, Follow-up…
   notes           String? // instructions for the person going
-  status          VisitStatus @default(SCHEDULED)
-  checkInAt       DateTime?   @map("check_in_at")
-  checkInLat      Float?      @map("check_in_lat")
-  checkInLng      Float?      @map("check_in_lng")
-  checkInAccuracy Float?      @map("check_in_accuracy") // metres, as reported by the phone
-  checkInDistance Int?        @map("check_in_distance") // metres from the lead's pinned site
-  checkOutAt      DateTime?   @map("check_out_at")
-  checkOutLat     Float?      @map("check_out_lat")
-  checkOutLng     Float?      @map("check_out_lng")
+  status          VisitStatus    @default(SCHEDULED)
+  checkInAt       DateTime?      @map("check_in_at")
+  checkInLat      Float?         @map("check_in_lat")
+  checkInLng      Float?         @map("check_in_lng")
+  checkInAccuracy Float?         @map("check_in_accuracy") // metres, as reported by the phone
+  checkInDistance Int?           @map("check_in_distance") // metres from the lead's pinned site
+  checkOutAt      DateTime?      @map("check_out_at")
+  checkOutLat     Float?         @map("check_out_lat")
+  checkOutLng     Float?         @map("check_out_lng")
   outcome         String?
   remark          String?
   photos          String[] // file keys
-  cancelReason    String?     @map("cancel_reason")
-  createdAt       DateTime    @default(now()) @map("created_at")
-  updatedAt       DateTime    @updatedAt @map("updated_at")
+  cancelReason    String?        @map("cancel_reason")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+  forms           FormResponse[]
 
   @@index([companyId, scheduledAt])
   @@index([companyId, assignedToId, status])
@@ -1626,6 +1631,7 @@ model ServiceTicket {
   createdAt      DateTime       @default(now()) @map("created_at")
   updatedAt      DateTime       @updatedAt @map("updated_at")
   events         TicketEvent[]
+  forms          FormResponse[]
 
   @@unique([companyId, code])
   @@index([companyId, status])
@@ -1716,4 +1722,52 @@ model AttendanceCorrection {
   @@index([companyId, status])
   @@index([userId, date])
   @@map("attendance_corrections")
+}
+
+/// A form the company designs, filled in on a site survey visit (SURVEY) or a service ticket (SERVICE).
+model FormTemplate {
+  id        String         @id @default(uuid()) @db.Uuid
+  companyId String         @map("company_id") @db.Uuid
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  appliesTo String         @map("applies_to") // SURVEY | SERVICE
+  typeKeys  String[]       @default([]) @map("type_keys") // SERVICE: the ticket types it is for; empty = all
+  required  Boolean        @default(false) // must be complete before check-out / closing the ticket
+  active    Boolean        @default(true)
+  fields    Json           @default("[]") // [{ key, label, type, options?, required?, unit?, hint? }]
+  sortOrder Int            @default(0) @map("sort_order")
+  createdAt DateTime       @default(now()) @map("created_at")
+  updatedAt DateTime       @updatedAt @map("updated_at")
+  responses FormResponse[]
+
+  @@index([companyId, appliesTo])
+  @@map("form_templates")
+}
+
+/// A filled form. The fields are copied in when it is saved, so later changes to the template don't change it.
+model FormResponse {
+  id         String         @id @default(uuid()) @db.Uuid
+  companyId  String         @map("company_id") @db.Uuid
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  templateId String         @map("template_id") @db.Uuid
+  template   FormTemplate   @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  name       String
+  fields     Json
+  answers    Json           @default("{}")
+  complete   Boolean        @default(false)
+  visitId    String?        @map("visit_id") @db.Uuid
+  visit      Visit?         @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  ticketId   String?        @map("ticket_id") @db.Uuid
+  ticket     ServiceTicket? @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  leadId     String?        @map("lead_id") @db.Uuid
+  lead       Lead?          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  filledById String?        @map("filled_by_id") @db.Uuid
+  filledBy   User?          @relation("FormFiller", fields: [filledById], references: [id], onDelete: SetNull)
+  createdAt  DateTime       @default(now()) @map("created_at")
+  updatedAt  DateTime       @updatedAt @map("updated_at")
+
+  @@unique([visitId, templateId])
+  @@unique([ticketId, templateId])
+  @@index([companyId, leadId])
+  @@map("form_responses")
 }

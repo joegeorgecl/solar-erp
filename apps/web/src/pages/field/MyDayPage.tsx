@@ -11,6 +11,7 @@ import MyCorrections from '../hr/MyCorrections';
 import { useMe } from '../../lib/auth';
 import { waLink } from '../../lib/sales';
 import { directionsLink, distLabel, getPosition, GpsError, useMyVisits, useToday, type Visit } from '../../lib/field';
+import { FormsPanel } from '../../components/forms';
 import { CheckOutModal, ScheduleVisitModal, startCall, useVisitRefresh, VisitDetailModal, VisitStatusBadge } from '../../components/field';
 import { Badge, Button, Card, cx, ErrorText, Field, Input, Modal, Spinner, useToast } from '../../components/ui';
 
@@ -93,6 +94,7 @@ export default function MyDayPage() {
             <Card className="border-amber-300 bg-amber-50 p-4">
               <p className="text-xs font-medium uppercase tracking-wide text-amber-800">At site now, since {time(current.checkInAt!)}</p>
               <VisitRow v={current} onOpen={() => setViewing(current.id)} />
+              {/survey/i.test(current.purpose) && <div className="mt-3 rounded-lg bg-white p-2"><FormsPanel base={`/sales/visits/${current.id}`} /></div>}
               <Button className="mt-3 w-full" onClick={() => setCheckingOut(current)}><LogOut className="size-4" /> Check out</Button>
             </Card>
           )}

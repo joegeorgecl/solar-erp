@@ -10,6 +10,8 @@ import { useCan, useMe } from '../../lib/auth';
 import { CALL_OUTCOMES, followUpLabel, fromLocalInput, productLabel, showCustom, stageColor, toLocalInput, useSalesMeta, waLink, type Activity, type CustomFieldDef, type Intent, type LeadDetail, type Task } from '../../lib/sales';
 import CustomFieldInput, { toFormValue } from './CustomFieldInput';
 import { SectionBox } from '../../components/kseb';
+import { FormViewModal } from '../../components/forms';
+import type { FormResponse } from '../../lib/forms';
 import { mapLink, openFile, uploadDocument } from '../../lib/field';
 import { ScheduleVisitModal, startCall, VisitDetailModal, VisitStatusBadge } from '../../components/field';
 import { STATUS, money } from '../../lib/quotes';
@@ -678,6 +680,7 @@ function ToolsPanel({ lead: l, onCloseOrder, onSaved }: { lead: LeadDetail; onCl
         {step === 1 && (
           <div className="space-y-3">
             {!surveys.length && <p className="rounded-lg bg-sky-50 px-4 py-3 text-sm text-sky-900">A site survey is a visit with the purpose "Site survey". Schedule one below; the person going checks in from the phone.</p>}
+            <SurveyForms leadId={l.id} />
             <VisitsCard lead={l} />
           </div>
         )}
@@ -858,5 +861,30 @@ function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose:
         </>
       )}
     </Modal>
+  );
+}
+
+/** Survey forms filled in on this lead's visits. */
+function SurveyForms({ leadId }: { leadId: string }) {
+  const { data } = useQuery({ queryKey: ['lead-forms', leadId], queryFn: () => get<FormResponse[]>(`/sales/visits/lead/${leadId}/forms`) });
+  const [viewing, setViewing] = useState<FormResponse | null>(null);
+  if (!data?.length) return null;
+  return (
+    <Card className="p-5">
+      <CardHead icon={ClipboardList} title="Survey forms" />
+      <ul className="space-y-2">
+        {data.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+            <div>
+              <span className="font-medium">{r.name}</span>{' '}
+              {r.complete ? <Badge color="green">Complete</Badge> : <Badge color="amber">Not finished</Badge>}
+              <div className="text-xs text-slate-500">{r.filledBy?.name ?? 'Someone'}, {fmtDate(r.updatedAt)}{r.visit && <> · {r.visit.purpose} visit</>}</div>
+            </div>
+            <Button variant="secondary" onClick={() => setViewing(r)}>View</Button>
+          </li>
+        ))}
+      </ul>
+      {viewing && <FormViewModal response={viewing} onClose={() => setViewing(null)} />}
+    </Card>
   );
 }

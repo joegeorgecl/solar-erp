@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FormsPanel } from '../../components/forms';
 import { Link, useParams } from 'react-router';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertTriangle, ArrowLeft, CalendarClock, Check, MapPin, Pencil, Phone, Play, Repeat, RotateCcw, UserPlus, X } from 'lucide-react';
@@ -87,6 +88,12 @@ export function TicketDetailPage() {
             {(t.callerName || t.callerPhone) && <p className="text-sm text-slate-600">Caller: {[t.callerName, t.callerPhone].filter(Boolean).join(' · ')}</p>}
             <Files keys={t.files} />
           </Card>
+          {t.status !== 'CANCELLED' && (
+            <Card className="space-y-3 p-4">
+              <h2 className="font-medium">Service forms</h2>
+              <FormsPanel base={`/amc/tickets/${t.id}`} emptyText="No service form is set up for this ticket type. Add one in AMC settings." />
+            </Card>
+          )}
           <Card className="p-4">
             <h2 className="mb-3 font-medium">Activity</h2>
             {t.can.note && (
