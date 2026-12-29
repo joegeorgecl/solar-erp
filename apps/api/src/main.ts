@@ -27,7 +27,9 @@ async function bootstrap() {
   app.useGlobalFilters(new ErrorsFilter());
   serveWeb(app);
   const port = Number(process.env.PORT ?? 3000);
-  await app.listen(port);
+  // HOST=127.0.0.1 on a VPS behind Nginx keeps the app unreachable from outside except through Nginx.
+  if (process.env.HOST) await app.listen(port, process.env.HOST);
+  else await app.listen(port);
   console.log(`API ready on http://localhost:${port}/api`);
 }
 /**

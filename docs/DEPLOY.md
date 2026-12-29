@@ -7,6 +7,63 @@ The database is PostgreSQL on Supabase.
 Browser ──► erp.yourdomain.com (Node.js app: API + web pages) ──► Supabase PostgreSQL
 ```
 
+## VPS (recommended): app and database on one Ubuntu server
+
+Everything runs on the VPS: Node.js app (PM2), PostgreSQL, Nginx with free HTTPS, firewall and nightly backups.
+Supabase and Render are not needed for this.
+
+**1. Log in to the VPS** from PowerShell (the IP and root password are in hPanel → VPS):
+```powershell
+ssh root@YOUR-VPS-IP
+```
+
+**2. Create the app user and a deploy key** (paste on the VPS):
+```bash
+adduser --disabled-password --gecos "" solar
+sudo -u solar ssh-keygen -t ed25519 -N "" -f /home/solar/.ssh/id_ed25519
+cat /home/solar/.ssh/id_ed25519.pub
+```
+Copy the line it prints. On GitHub: the `solar-erp` repository → **Settings → Deploy keys → Add deploy key**,
+paste it, title `vps`, leave "Allow write access" **off**, and save.
+
+**3. Download the code** (on the VPS):
+```bash
+sudo -u solar -H env GIT_SSH_COMMAND="ssh -o StrictHostKeyChecking=accept-new" git clone git@github.com:joegeorgecl/solar-erp.git /home/solar/solar-erp
+```
+
+**4. Point the domain (if you use one):** in the DNS of `calcus.in`, set an **A record** for `solar` to the VPS IP.
+Wait until it points there before step 5 if you want HTTPS straight away.
+
+**5. Run the setup** (10–15 minutes; it asks for the domain and an email):
+```bash
+bash /home/solar/solar-erp/scripts/vps-setup.sh
+```
+
+**6. Create your admin login** (on the VPS):
+```bash
+sudo -u solar -H bash -c 'cd /home/solar/solar-erp && npm run create-admin -- you@yourcompany.com "Your Name"'
+```
+Then open `https://solar.calcus.in` (or `http://VPS-IP`), log in, add a plan and your first client company.
+
+**Updating later:** push the new version to GitHub from your PC, then on the VPS:
+```bash
+bash /home/solar/solar-erp/scripts/vps-update.sh
+```
+It backs up the database, pulls, builds, migrates and restarts.
+
+**Useful commands on the VPS**
+
+| | |
+|---|---|
+| App log | `sudo -u solar pm2 logs solar-erp --lines 50` |
+| Restart app | `sudo -u solar pm2 restart solar-erp` |
+| Backups | `ls -lh /var/backups/solar-erp` (nightly at 02:30, kept 14 days; copy some off the server now and then) |
+| Settings / secrets | `/home/solar/solar-erp/apps/api/.env` (private; never commit) |
+
+---
+
+The rest of this guide covers hosting with Supabase as the database (cPanel, Render).
+
 ## 1. Database (Supabase): already done once
 
 - Project created in region Mumbai; Data API, auto-grant and auto-RLS all **off**.
