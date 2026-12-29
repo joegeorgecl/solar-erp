@@ -18,8 +18,10 @@ export interface CustomFieldDef {
   id: string;
   key: string;
   label: string;
-  type: 'TEXT' | 'NUMBER' | 'DATE' | 'SELECT' | 'CHECKBOX';
+  type: 'TEXT' | 'NUMBER' | 'DATE' | 'SELECT' | 'CHECKBOX' | 'CALCULATED';
   options: string[];
+  formula: string | null;
+  group: string | null;
   required: boolean;
   active: boolean;
   sortOrder: number;
@@ -31,7 +33,7 @@ export function showCustom(f: CustomFieldDef, v: unknown) {
   if (v === undefined || v === null || v === '') return '—';
   if (f.type === 'CHECKBOX') return v ? 'Yes' : 'No';
   if (f.type === 'DATE') return new Date(String(v) + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-  if (f.type === 'NUMBER') return Number(v).toLocaleString('en-IN');
+  if (f.type === 'NUMBER' || f.type === 'CALCULATED') return Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 });
   return String(v);
 }
 
@@ -72,7 +74,29 @@ export interface Lead {
   assignedTo: Ref | null;
   createdBy: Ref | null;
   custom: CustomValues;
+  capacityKw: number | null;
+  systemType: string | null;
+  roofType: string | null;
+  monthlyBill: number | null;
+  monthlyUnits: number | null;
+  subsidy: string | null;
+  loanNeeded: boolean | null;
+  panelProductId: string | null;
+  inverterProductId: string | null;
+  gstCategory: string | null;
+  gstin: string | null;
+  customerCode: string | null;
 }
+
+export interface SystemProduct { id: string; name: string; brand: string | null; capacityKw: number | null; systemType: string | null }
+export const productLabel = (p: SystemProduct) => [p.brand, p.name, p.capacityKw ? `${p.capacityKw} kW` : null].filter(Boolean).join(' · ');
+
+export const SYSTEM_TYPES = ['On-grid', 'Off-grid', 'Hybrid'];
+export const ROOF_TYPES = ['RCC flat', 'RCC sloped', 'Metal sheet', 'Tiled', 'Ground mount', 'Others'];
+export const SEGMENTS = ['Residential', 'Commercial', 'Industrial', 'Agricultural'];
+export const SUBSIDIES = ['PM Surya Ghar', 'State scheme', 'None', 'Not sure'];
+
+export interface LeadDocument { id: string; name: string; key: string; fileName: string | null; createdAt: string; uploadedBy: Ref | null }
 
 export interface Activity {
   id: string;
@@ -108,6 +132,10 @@ export interface LeadDetail extends Lead {
   siteLng: number | null;
   closurePending: boolean;
   wonKw: number | null;
+  panelProduct: (SystemProduct & { price: number }) | null;
+  inverterProduct: (SystemProduct & { price: number }) | null;
+  documents: LeadDocument[];
+  calculated: Record<string, number | null>;
 }
 
 export interface LeadList {
@@ -126,6 +154,11 @@ export interface SalesMeta {
   regions: Ref[];
   users: Ref[];
   fields: CustomFieldDef[];
+  panels: SystemProduct[];
+  inverters: SystemProduct[];
+  documents: { name: string; required: boolean }[];
+  gstCategories: string[];
+  formulaVariables: { name: string; label: string }[];
 }
 
 export function useSalesMeta() {

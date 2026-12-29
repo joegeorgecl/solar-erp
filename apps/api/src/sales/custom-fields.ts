@@ -3,9 +3,10 @@ import { CustomField } from '@prisma/client';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { audit } from '../company/helpers';
+import { checkFormula, FORMULA_VARIABLES } from '../common/formula';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 
-const TYPES = ['TEXT', 'NUMBER', 'DATE', 'SELECT', 'CHECKBOX'] as const;
+const TYPES = ['TEXT', 'NUMBER', 'DATE', 'SELECT', 'CHECKBOX', 'CALCULATED'] as const;
 
 /**
  * Checks and cleans custom-field values against the company's field definitions.
@@ -20,7 +21,7 @@ export function checkCustom(defs: CustomField[], input: Record<string, unknown> 
     if (!defs.some((d) => d.key === key)) errors.push(`Unknown field "${key}"`);
   }
   for (const d of defs) {
-    if (!d.active) continue;
+    if (!d.active || d.type === 'CALCULATED') continue; // worked out by the server, never typed in
     const has = Object.prototype.hasOwnProperty.call(given, d.key);
     const raw = given[d.key];
     const empty = raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '');
@@ -84,6 +85,9 @@ class FieldDto {
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) options?: string[];
   @IsOptional() @IsBoolean() required?: boolean;
   @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @IsString() @MaxLength(300) formula?: string;
+  /** The tab it shows under on a lead; empty = "More details". */
+  @IsOptional() @IsString() @MaxLength(40) group?: string;
 }
 
 class ReorderDto {
@@ -106,12 +110,13 @@ export class CustomFieldsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const options = this.options(dto);
       const existing = await leadFields(tx);
+      const formula = this.formula(dto, existing);
       let key = slug(dto.label);
       for (let i = 2; existing.some((f) => f.key === key); i++) key = `${slug(dto.label)}_${i}`;
       const f = await tx.customField.create({
         data: {
           companyId: auth.companyId, entity: 'lead', key, label: dto.label.trim(), type: dto.type, options,
-          required: !!dto.required, sortOrder: existing.length,
+          required: dto.type !== 'CALCULATED' && !!dto.required, sortOrder: existing.length, formula, group: dto.group?.trim() || null,
         },
       });
       await audit(tx, auth, 'field.create', 'custom_field', f.id, { label: f.label, type: f.type });
@@ -126,9 +131,13 @@ export class CustomFieldsController {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const f = await tx.customField.findUniqueOrThrow({ where: { id } });
       if (dto.type !== f.type) throw new BadRequestException("A field's type can't be changed. Add a new field instead.");
+      const formula = this.formula(dto, (await leadFields(tx)).filter((x) => x.id !== id));
       return tx.customField.update({
         where: { id },
-        data: { label: dto.label.trim(), options: this.options(dto), required: !!dto.required, active: dto.active ?? f.active },
+        data: {
+          label: dto.label.trim(), options: this.options(dto), required: dto.type !== 'CALCULATED' && !!dto.required, active: dto.active ?? f.active,
+          formula, group: dto.group?.trim() || null,
+        },
       });
     });
   }
@@ -151,6 +160,19 @@ export class CustomFieldsController {
       await audit(tx, auth, 'field.delete', 'custom_field', id, { label: f.label });
       return { ok: true };
     });
+  }
+
+  /** A calculated field needs a formula that only uses known numbers. */
+  private formula(dto: FieldDto, others: CustomField[]) {
+    if (dto.type !== 'CALCULATED') return null;
+    const src = dto.formula?.trim();
+    if (!src) throw new BadRequestException('Write the formula, e.g. {lead.capacity_kw} * 4');
+    let names: string[];
+    try { names = checkFormula(src); } catch (e) { throw new BadRequestException(`Formula: ${(e as Error).message}`); }
+    const known = new Set([...FORMULA_VARIABLES.map((v) => v.name), ...others.filter((o) => o.type === 'NUMBER' || o.type === 'CALCULATED').map((o) => `custom.${o.key}`)]);
+    const unknown = names.filter((n) => !known.has(n));
+    if (unknown.length) throw new BadRequestException(`Formula: unknown ${unknown.map((u) => `{${u}}`).join(', ')}. Use a lead value or another number field.`);
+    return src;
   }
 
   private options(dto: FieldDto) {

@@ -10,6 +10,7 @@ type Db = {
 export const SERIES: { key: string; label: string; defaultPrefix: string }[] = [
   { key: 'lead', label: 'Leads', defaultPrefix: 'LD-' },
   { key: 'quote', label: 'Quotes', defaultPrefix: 'QT-' },
+  { key: 'customer', label: 'Customer codes', defaultPrefix: 'CU-' },
   { key: 'project', label: 'Projects', defaultPrefix: 'PR-' },
   { key: 'item', label: 'Item codes (SKU)', defaultPrefix: 'IT-' },
   { key: 'po', label: 'Purchase orders', defaultPrefix: 'PO-' },

@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowLeft, FileText, ArrowRightLeft, CheckCircle2, Circle, FilePenLine, Mail, MapPin, MessageCircle, PencilLine, Phone, PhoneCall, Plus, StickyNote, Trash2, UserRound, Footprints, Sparkles, Handshake, Hourglass, Paperclip, X, Briefcase,
+  AlertTriangle, ArrowLeft, FileText, Sun, Zap, Receipt, ClipboardList, Upload, Eye, Calculator, Printer, ArrowRightLeft, CheckCircle2, Circle, FilePenLine, Mail, MapPin, MessageCircle, PencilLine, Phone, PhoneCall, Plus, StickyNote, Trash2, UserRound, Footprints, Sparkles, Handshake, Hourglass, Paperclip, X, Briefcase,
 } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, Select, Spinner, cx, fmtDate, inr, useToast } from '../../components/ui';
 import { del, get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
-import { CALL_OUTCOMES, followUpLabel, fromLocalInput, showCustom, stageColor, toLocalInput, useSalesMeta, waLink, type Activity, type Intent, type LeadDetail, type Task } from '../../lib/sales';
+import { CALL_OUTCOMES, followUpLabel, fromLocalInput, productLabel, showCustom, stageColor, toLocalInput, useSalesMeta, waLink, type Activity, type CustomFieldDef, type Intent, type LeadDetail, type Task } from '../../lib/sales';
+import CustomFieldInput, { toFormValue } from './CustomFieldInput';
 import { mapLink, openFile, uploadDocument } from '../../lib/field';
 import { ScheduleVisitModal, startCall, VisitDetailModal, VisitStatusBadge } from '../../components/field';
 import { STATUS, money } from '../../lib/quotes';
@@ -25,7 +26,8 @@ export default function LeadDetailPage() {
   const toast = useToast();
   const { data: meta } = useSalesMeta();
   const lead = useQuery({ queryKey: ['lead', id], queryFn: () => get<LeadDetail>(`/sales/leads/${id}`) });
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null); // the form step to open at
+  const [tab, setTab] = useState<'overview' | 'tools' | 'activity' | 'team'>('overview');
   const [startingProject, setStartingProject] = useState(false);
   const [lostFor, setLostFor] = useState<string | null>(null);
   const [lostReason, setLostReason] = useState('');
@@ -83,7 +85,7 @@ export default function LeadDetailPage() {
           {can('leads.edit') && l.stage.kind === 'OPEN' && !l.closurePending && <Button onClick={() => setClosing(true)}><Handshake className="size-4" /> Close order</Button>}
           <Button variant="secondary" onClick={() => startCall(l)}><Phone className="size-4" /> Call</Button>
           <a href={waLink(l.phone)} target="_blank" rel="noreferrer"><Button variant="secondary"><MessageCircle className="size-4" /> WhatsApp</Button></a>
-          {can('leads.edit') && <Button variant="secondary" onClick={() => setEditing(true)}><PencilLine className="size-4" /> Edit</Button>}
+          {can('leads.edit') && <Button variant="secondary" onClick={() => setEditing(0)}><PencilLine className="size-4" /> Edit</Button>}
           {can('leads.delete') && <Button variant="danger" title="Delete lead" onClick={() => confirm(`Delete ${l.code} ${l.name}? Its history is deleted too. This cannot be undone.`) && remove.mutate()}><Trash2 className="size-4" /></Button>}
         </div>
       </div>
@@ -140,22 +142,55 @@ export default function LeadDetailPage() {
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Left: details */}
-        <div className="space-y-6">
-          <Card className="p-5">
-            <h2 className="mb-4 font-semibold">Details</h2>
-            <dl className="space-y-3 text-sm">
-              <Row icon={Phone} label="Phone">{l.phone}{l.altPhone && <span className="text-slate-500"> · {l.altPhone}</span>}</Row>
-              {l.email && <Row icon={Mail} label="Email"><a className="text-brand-700 hover:underline" href={`mailto:${l.email}`}>{l.email}</a></Row>}
-              <Row icon={MapPin} label="Location">{[l.address, l.city, l.pincode].filter(Boolean).join(', ') || '—'}{l.region && <span className="text-slate-500"> · {l.region.name}</span>}</Row>
-              <Row icon={Sparkles} label="Requirement">{l.requirement || '—'}</Row>
-              <Grid items={[['Source', l.source?.name], ['Segment', l.segment], ['Est. value', l.estimatedValue != null ? inr(l.estimatedValue) : null], ['Last activity', l.lastActivityAt ? fmtDate(l.lastActivityAt) : null]]} />
-              {meta.fields.length > 0 && <Grid items={meta.fields.map((f) => [f.label, showCustom(f, l.custom?.[f.key])])} />}
-              {l.lostReason && <Row icon={AlertTriangle} label="Lost reason">{l.lostReason}</Row>}
-            </dl>
-          </Card>
+      <div className="flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1" role="tablist">
+        {([['overview', 'Overview'], ['tools', 'Tools'], ['activity', 'Activity'], ['team', 'Team']] as const).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+            className={cx('rounded-lg px-4 py-2 text-sm font-medium', tab === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>
+            {label}
+          </button>
+        ))}
+      </div>
 
+      {tab === 'overview' && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="space-y-6">
+            <Card className="p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <h2 className="font-semibold">Lead information</h2>
+                {can('leads.edit') && <Button variant="ghost" onClick={() => setEditing(0)}><PencilLine className="size-4" /> Edit lead</Button>}
+              </div>
+              <dl className="space-y-3 text-sm">
+                <Row icon={Phone} label="Phone">{l.phone}{l.altPhone && <span className="text-slate-500"> · {l.altPhone}</span>}</Row>
+                {l.email && <Row icon={Mail} label="Email"><a className="text-brand-700 hover:underline" href={`mailto:${l.email}`}>{l.email}</a></Row>}
+                <Row icon={MapPin} label="Location">{[l.address, l.city, l.pincode].filter(Boolean).join(', ') || '—'}{l.region && <span className="text-slate-500"> · {l.region.name}</span>}</Row>
+                <Row icon={Sparkles} label="Requirement">{l.requirement || '—'}</Row>
+                <Grid items={[['Source', l.source?.name], ['Est. value', l.estimatedValue != null ? inr(l.estimatedValue) : null], ['Assigned to', l.assignedTo?.name ?? 'Unassigned'], ['Last activity', l.lastActivityAt ? fmtDate(l.lastActivityAt) : null]]} />
+                {l.lostReason && <Row icon={AlertTriangle} label="Lost reason">{l.lostReason}</Row>}
+              </dl>
+            </Card>
+            <BillingCard lead={l} onEdit={() => setEditing(2)} />
+          </div>
+          <div className="space-y-6">
+            <SystemCard lead={l} onEdit={() => setEditing(1)} />
+            <ExtraInfoCard lead={l} onSaved={refresh} />
+          </div>
+        </div>
+      )}
+
+      {tab === 'tools' && <ToolsPanel lead={l} onCloseOrder={() => setClosing(true)} onSaved={refresh} />}
+
+      {tab === 'activity' && (
+        <div className="space-y-6">
+          {can('leads.edit') && <LogActivity lead={l} onDone={refresh} />}
+          <Card className="p-5">
+            <h2 className="mb-4 font-semibold">History</h2>
+            <Timeline items={l.activities} />
+          </Card>
+        </div>
+      )}
+
+      {tab === 'team' && (
+        <div className="grid gap-6 lg:grid-cols-2">
           <Card className="p-5">
             <h2 className="mb-3 font-semibold">Owner & follow-up</h2>
             <Field label="Assigned to">
@@ -173,24 +208,13 @@ export default function LeadDetailPage() {
               <div className="mb-1 font-medium text-slate-700">Next follow-up</div>
               {fu ? <Badge color={fu.tone}>{fu.text}</Badge> : <span className="text-slate-500">None set. Set one when you log a call.</span>}
             </div>
+            {l.createdBy && <p className="mt-4 text-sm text-slate-500">Added by {l.createdBy.name} on {fmtDate(l.createdAt)}</p>}
           </Card>
-
-          {me?.modules?.includes('sales') && <VisitsCard lead={l} />}
-          <QuotesCard lead={l} />
           <TasksCard lead={l} onChange={refresh} />
         </div>
+      )}
 
-        {/* Right: log + timeline */}
-        <div className="space-y-6 lg:col-span-2">
-          {can('leads.edit') && <LogActivity lead={l} onDone={refresh} />}
-          <Card className="p-5">
-            <h2 className="mb-4 font-semibold">History</h2>
-            <Timeline items={l.activities} />
-          </Card>
-        </div>
-      </div>
-
-      {editing && <LeadForm lead={l} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); toast('ok', 'Lead updated'); }} />}
+      {editing !== null && <LeadForm lead={l} startStep={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); toast('ok', 'Lead updated'); }} />}
 
       {closing && <CloseOrderModal lead={l} onClose={() => setClosing(false)} onDone={refresh} />}
       <Modal open={!!lostFor} title="Why was this lead lost?" onClose={() => setLostFor(null)}
@@ -375,29 +399,6 @@ function VisitsCard({ lead }: { lead: LeadDetail }) {
   );
 }
 
-function QuotesCard({ lead }: { lead: LeadDetail }) {
-  const can = useCan();
-  return (
-    <Card className="p-5">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="font-semibold">Quotes</h2>
-        {can('quotes.create') && <Link to={`/sales/quotes/new?leadId=${lead.id}`}><Button variant="ghost"><Plus className="size-4" /> New</Button></Link>}
-      </div>
-      {!lead.quotes.length && <p className="text-sm text-slate-500">No quotes yet.</p>}
-      <ul className="space-y-2">
-        {lead.quotes.map((q) => (
-          <li key={q.id}>
-            <Link to={`/sales/quotes/${q.id}`} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
-              <span><span className="font-mono text-xs font-medium">{q.number}</span> <Badge color={STATUS[q.status].color}>{STATUS[q.status].label}</Badge></span>
-              <span className="tabular-nums text-slate-700">{money(q.total)}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </Card>
-  );
-}
-
 function TasksCard({ lead, onChange }: { lead: LeadDetail; onChange: () => void }) {
   const can = useCan();
   const { data: me } = useMe();
@@ -471,37 +472,354 @@ function Grid({ items }: { items: [string, string | null | undefined][] }) {
   );
 }
 
-type Doc = { name: string; key: string | null; file?: string; busy?: boolean };
+function CardHead({ icon: Icon, title, action }: { icon: typeof Phone; title: string; action?: React.ReactNode }) {
+  return (
+    <div className="mb-4 flex items-center justify-between gap-2">
+      <h2 className="flex items-center gap-2 font-semibold"><Icon className="size-4 text-brand-600" /> {title}</h2>
+      {action}
+    </div>
+  );
+}
 
-/** Customer said yes: pick the agreed quote, attach the papers, and either win it now or send it for approval. */
+/** Panel, inverter and what the customer's site and system look like. */
+function SystemCard({ lead: l, onEdit }: { lead: LeadDetail; onEdit: () => void }) {
+  const can = useCan();
+  return (
+    <Card className="p-5">
+      <CardHead icon={Sun} title="Solar system" action={can('leads.edit') && <Button variant="ghost" onClick={onEdit}><PencilLine className="size-4" /> Edit</Button>} />
+      <div className="mb-4 flex items-center gap-4 rounded-xl bg-gradient-to-r from-brand-50 to-indigo-50 px-4 py-3">
+        <Zap className="size-8 text-brand-600" />
+        <div>
+          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">System capacity</div>
+          <div className="text-2xl font-bold text-slate-900">{l.capacityKw != null ? `${l.capacityKw} kW` : '—'}</div>
+        </div>
+        <div className="ml-auto text-right text-sm text-slate-600">{[l.systemType, l.segment].filter(Boolean).join(' · ') || 'Type not set'}</div>
+      </div>
+      <dl className="mb-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+        <Product label="Panel" p={l.panelProduct} />
+        <Product label="Inverter" p={l.inverterProduct} />
+      </dl>
+      <dl className="text-sm">
+        <Grid items={[
+          ['Roof type', l.roofType], ['Monthly bill', l.monthlyBill != null ? `${inr(l.monthlyBill)}/month` : null],
+          ['Monthly units', l.monthlyUnits != null ? `${l.monthlyUnits.toLocaleString('en-IN')} kWh` : null], ['Subsidy', l.subsidy],
+          ['Loan needed', l.loanNeeded == null ? null : l.loanNeeded ? 'Yes' : 'No'], ['Connection type', l.segment],
+        ]} />
+      </dl>
+    </Card>
+  );
+}
+
+function Product({ label, p }: { label: string; p: LeadDetail['panelProduct'] }) {
+  return (
+    <div className="rounded-lg border border-slate-200 px-3 py-2">
+      <dt className="text-xs text-slate-500">{label}</dt>
+      <dd className={cx('font-medium', p ? 'text-slate-900' : 'text-slate-400')}>{p ? productLabel(p) : 'Not selected'}</dd>
+      {p && <dd className="text-xs text-slate-500">{inr(p.price)}</dd>}
+    </div>
+  );
+}
+
+function BillingCard({ lead: l, onEdit }: { lead: LeadDetail; onEdit: () => void }) {
+  const can = useCan();
+  return (
+    <Card className="p-5">
+      <CardHead icon={Receipt} title="Customer GST" action={can('leads.edit') && <Button variant="ghost" onClick={onEdit}><PencilLine className="size-4" /> Edit</Button>} />
+      <dl className="grid grid-cols-2 gap-3 text-sm">
+        <div><dt className="text-xs text-slate-500">Customer code</dt><dd className={cx(l.customerCode ? 'font-mono text-slate-900' : 'text-slate-400')}>{l.customerCode ?? 'Given when the order closes'}</dd></div>
+        <div><dt className="text-xs text-slate-500">GST category</dt><dd className="text-slate-800">{l.gstCategory || '—'}</dd></div>
+        <div className="col-span-2"><dt className="text-xs text-slate-500">GSTIN</dt><dd className="font-mono text-slate-800">{l.gstin || '—'}</dd></div>
+      </dl>
+    </Card>
+  );
+}
+
+const groupOf = (f: CustomFieldDef) => f.group?.trim() || 'More details';
+const filled = (v: unknown) => v !== undefined && v !== null && v !== '';
+
+/** Company-defined fields, one tab per group, with how many are filled. Calculated fields are worked out by the server. */
+function ExtraInfoCard({ lead: l, onSaved }: { lead: LeadDetail; onSaved: () => void }) {
+  const { data: meta } = useSalesMeta();
+  const can = useCan();
+  const fields = meta?.fields ?? [];
+  const groups = [...new Set(fields.map(groupOf))];
+  const [active, setActive] = useState<string | null>(null);
+  const [editingGroup, setEditingGroup] = useState<string | null>(null);
+  if (!fields.length) {
+    return (
+      <Card className="p-5">
+        <CardHead icon={ClipboardList} title="Additional information" />
+        <p className="text-sm text-slate-500">No extra fields yet. Add them, including calculated fields, in Sales settings → Lead fields.</p>
+      </Card>
+    );
+  }
+  const group = active && groups.includes(active) ? active : groups[0];
+  const typed = fields.filter((f) => f.type !== 'CALCULATED');
+  const done = typed.filter((f) => filled(l.custom?.[f.key])).length;
+  const shown = fields.filter((f) => groupOf(f) === group);
+  return (
+    <Card className="p-5">
+      <CardHead icon={ClipboardList} title="Additional information" action={<span className="text-xs font-medium text-slate-500">{done} of {typed.length} filled</span>} />
+      {groups.length > 1 && (
+        <div className="mb-3 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-slate-200">
+          {groups.map((g) => {
+            const gf = typed.filter((f) => groupOf(f) === g);
+            return (
+              <button key={g} onClick={() => setActive(g)} className={cx('-mb-px shrink-0 border-b-2 px-3 py-2 text-sm', g === group ? 'border-brand-600 font-medium text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>
+                {g}{gf.length > 0 && <span className="text-xs text-slate-400"> {gf.filter((f) => filled(l.custom?.[f.key])).length}/{gf.length}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <dl className="grid grid-cols-2 gap-3 text-sm">
+        {shown.map((f) => {
+          const v = f.type === 'CALCULATED' ? l.calculated?.[f.key] : l.custom?.[f.key];
+          return (
+            <div key={f.id} className={cx(f.type === 'CALCULATED' && 'rounded-lg bg-slate-50 px-2 py-1')}>
+              <dt className="flex items-center gap-1 text-xs text-slate-500">
+                {f.label}
+                {f.type === 'CALCULATED' && <span title={`Calculated: ${f.formula ?? ''}`}><Calculator className="size-3 text-brand-600" aria-label="Calculated" /></span>}
+              </dt>
+              <dd className="text-slate-800">{showCustom(f, v)}</dd>
+            </div>
+          );
+        })}
+      </dl>
+      {can('leads.edit') && shown.some((f) => f.type !== 'CALCULATED') && (
+        <div className="mt-3 flex justify-end"><Button variant="ghost" onClick={() => setEditingGroup(group)}><PencilLine className="size-4" /> Edit {group.toLowerCase()}</Button></div>
+      )}
+      {editingGroup && <GroupEditModal lead={l} group={editingGroup} onClose={() => setEditingGroup(null)} onSaved={onSaved} />}
+    </Card>
+  );
+}
+
+function GroupEditModal({ lead, group, onClose, onSaved }: { lead: LeadDetail; group: string; onClose: () => void; onSaved: () => void }) {
+  const { data: meta } = useSalesMeta();
+  const toast = useToast();
+  const fields = (meta?.fields ?? []).filter((f) => groupOf(f) === group && f.type !== 'CALCULATED');
+  const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries(fields.map((f) => [f.key, toFormValue(lead.custom?.[f.key])])));
+  const save = useMutation({
+    mutationFn: () => patch(`/sales/leads/${lead.id}`, {
+      custom: Object.fromEntries(fields.map((f) => { const v = values[f.key]; return [f.key, f.type === 'CHECKBOX' ? v === true : typeof v === 'string' && v.trim() ? v.trim() : null]; })),
+    }),
+    onSuccess: () => { toast('ok', 'Saved'); onSaved(); onClose(); },
+  });
+  return (
+    <Modal open wide title={group} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} onClick={() => save.mutate()}>Save</Button></>}>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {fields.map((f) => <CustomFieldInput key={f.id} field={f} value={values[f.key]} onChange={(v) => setValues({ ...values, [f.key]: v })} />)}
+      </div>
+      <ErrorText error={save.error} />
+    </Modal>
+  );
+}
+
+type Tone = 'slate' | 'amber' | 'green' | 'blue';
+const TONE: Record<Tone, string> = { slate: 'bg-slate-100 text-slate-600', amber: 'bg-amber-50 text-amber-800', green: 'bg-emerald-50 text-emerald-700', blue: 'bg-sky-50 text-sky-700' };
+
+/** The path from price to paperwork: pricing → site survey → proposal → order closure → documents. */
+function ToolsPanel({ lead: l, onCloseOrder, onSaved }: { lead: LeadDetail; onCloseOrder: () => void; onSaved: () => void }) {
+  const { data: meta } = useSalesMeta();
+  const can = useCan();
+  const [step, setStep] = useState(0);
+  const [editingGroup, setEditingGroup] = useState(false);
+  const surveys = l.visits.filter((v) => /survey/i.test(v.purpose));
+  const survey = surveys.find((v) => v.status === 'COMPLETED') ?? surveys[0];
+  const shared = l.quotes.find((q) => q.status === 'ACCEPTED') ?? l.quotes.find((q) => q.status === 'SENT') ?? l.quotes.find((q) => q.status === 'APPROVED');
+  const closureFields = (meta?.fields ?? []).filter((f) => /order closure/i.test(groupOf(f)) && f.type !== 'CALCULATED');
+  const closureFilled = closureFields.filter((f) => filled(l.custom?.[f.key])).length;
+  const checklist = meta?.documents ?? [];
+  const uploaded = checklist.filter((d) => l.documents.some((x) => x.name === d.name)).length;
+  const won = l.stage.kind === 'WON';
+
+  const steps: { title: string; label: string; tone: Tone }[] = [
+    { title: 'Pricing', ...(l.quotes.length ? { label: `${l.quotes.length} quote${l.quotes.length > 1 ? 's' : ''}`, tone: 'green' as Tone } : { label: 'No quote yet', tone: 'slate' as Tone }) },
+    { title: 'Site survey', ...(!survey ? { label: 'Not started', tone: 'slate' as Tone } : survey.status === 'COMPLETED' ? { label: 'Completed', tone: 'green' as Tone } : { label: 'Scheduled', tone: 'blue' as Tone }) },
+    { title: 'Proposal', ...(!shared ? { label: 'Not submitted', tone: 'slate' as Tone } : shared.status === 'ACCEPTED' ? { label: 'Accepted', tone: 'green' as Tone } : shared.status === 'SENT' ? { label: 'Shared', tone: 'blue' as Tone } : { label: 'Ready to share', tone: 'amber' as Tone }) },
+    { title: 'Order closure', ...(won ? { label: 'Order closed', tone: 'green' as Tone } : l.closurePending ? { label: 'Awaiting approval', tone: 'blue' as Tone } : { label: closureFields.length ? `${closureFilled}/${closureFields.length} filled` : 'Open', tone: (closureFilled ? 'amber' : 'slate') as Tone }) },
+    { title: 'Documents', label: `${uploaded}/${checklist.length} uploaded`, tone: checklist.length && uploaded === checklist.length ? 'green' : uploaded ? 'amber' : 'slate' },
+  ];
+
+  return (
+    <div className="grid gap-6 xl:grid-cols-[260px_1fr]">
+      <ol className="flex gap-2 overflow-x-auto pb-1 xl:block xl:space-y-2 xl:overflow-visible xl:pb-0">
+        {steps.map((st, i) => (
+          <li key={st.title} className="min-w-48 shrink-0 xl:min-w-0">
+            <button onClick={() => setStep(i)} className={cx('flex w-full items-center gap-3 rounded-xl border bg-white px-3 py-3 text-left transition', i === step ? 'border-brand-500 ring-1 ring-brand-500' : 'border-slate-200 hover:border-slate-300')}>
+              <span className={cx('grid size-8 shrink-0 place-items-center rounded-full text-sm font-semibold', st.tone === 'green' ? 'bg-emerald-500 text-white' : i === step ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-600')}>
+                {st.tone === 'green' ? <CheckCircle2 className="size-4" /> : i + 1}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium text-slate-900">{st.title}</span>
+                <span className={cx('mt-0.5 inline-block rounded px-1.5 py-0.5 text-xs', TONE[st.tone])}>{st.label}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <div>
+        {step === 0 && (
+          <Card className="p-5">
+            <CardHead icon={FileText} title="Pricing" action={can('quotes.create') && <Link to={`/sales/quotes/new?leadId=${l.id}`}><Button><Plus className="size-4" /> New quote</Button></Link>} />
+            <div className="mb-4 rounded-xl bg-slate-50 px-4 py-3">
+              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Price{l.capacityKw != null && ` · ${l.capacityKw} kW system`}</div>
+              <div className="text-2xl font-bold text-slate-900">{shared ? money(shared.total) : l.quotes[0] ? money(l.quotes[0].total) : 'No quote yet'}</div>
+            </div>
+            <QuotesList lead={l} />
+          </Card>
+        )}
+        {step === 1 && (
+          <div className="space-y-3">
+            {!surveys.length && <p className="rounded-lg bg-sky-50 px-4 py-3 text-sm text-sky-900">A site survey is a visit with the purpose "Site survey". Schedule one below; the person going checks in from the phone.</p>}
+            <VisitsCard lead={l} />
+          </div>
+        )}
+        {step === 2 && (
+          <Card className="p-5">
+            <CardHead icon={Printer} title="Proposal" />
+            {!l.quotes.length ? <p className="text-sm text-slate-500">Build a quote first. The proposal is printed from it.</p> : (
+              <ul className="space-y-2">
+                {l.quotes.map((q) => (
+                  <li key={q.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                    <span><span className="font-mono text-xs font-medium">{q.number}</span> <Badge color={STATUS[q.status].color}>{STATUS[q.status].label}</Badge> <span className="tabular-nums text-slate-700">{money(q.total)}</span></span>
+                    <span className="flex gap-2">
+                      <Link to={`/sales/quotes/${q.id}`}><Button variant="ghost">Open</Button></Link>
+                      <a href={`/print/quotes/${q.id}`} target="_blank" rel="noreferrer"><Button variant="secondary"><Printer className="size-4" /> Proposal PDF</Button></a>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        )}
+        {step === 3 && (
+          <Card className="p-5">
+            <CardHead icon={Handshake} title="Order closure"
+              action={can('leads.edit') && l.stage.kind === 'OPEN' && !l.closurePending && <Button onClick={onCloseOrder}><Handshake className="size-4" /> Close order</Button>} />
+            {won && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">The order is closed{l.customerCode && <> · customer code <b className="font-mono">{l.customerCode}</b></>}.</p>}
+            {l.closurePending && <p className="mb-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900">Waiting for an approver. <Link to="/sales/approvals" className="underline">See approvals</Link></p>}
+            {closureFields.length ? (
+              <>
+                <dl className="grid grid-cols-2 gap-3 text-sm">
+                  {closureFields.map((f) => <div key={f.id}><dt className="text-xs text-slate-500">{f.label}{f.required && ' *'}</dt><dd className="text-slate-800">{showCustom(f, l.custom?.[f.key])}</dd></div>)}
+                </dl>
+                {can('leads.edit') && <div className="mt-3 flex justify-end"><Button variant="ghost" onClick={() => setEditingGroup(true)}><PencilLine className="size-4" /> Fill in</Button></div>}
+                {editingGroup && <GroupEditModal lead={l} group={groupOf(closureFields[0])} onClose={() => setEditingGroup(false)} onSaved={onSaved} />}
+              </>
+            ) : <p className="text-sm text-slate-500">Want details such as consumer number or ownership change here? Add lead fields with the group "Order closure" in Sales settings.</p>}
+          </Card>
+        )}
+        {step === 4 && (
+          <Card className="p-5">
+            <CardHead icon={Paperclip} title="Documents" action={<span className="text-xs font-medium text-slate-500">{uploaded} of {checklist.length} uploaded</span>} />
+            <DocumentsList lead={l} />
+          </Card>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function QuotesList({ lead }: { lead: LeadDetail }) {
+  if (!lead.quotes.length) return <p className="text-sm text-slate-500">No quotes yet.</p>;
+  return (
+    <ul className="space-y-1">
+      {lead.quotes.map((q) => (
+        <li key={q.id}>
+          <Link to={`/sales/quotes/${q.id}`} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
+            <span><span className="font-mono text-xs font-medium">{q.number}</span> <Badge color={STATUS[q.status].color}>{STATUS[q.status].label}</Badge>{q.title && <span className="text-slate-500"> · {q.title}</span>}</span>
+            <span className="tabular-nums text-slate-700">{money(q.total)}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The company's checklist (Aadhaar, electricity bill…) plus any other papers. Uploading again replaces the file. */
+function DocumentsList({ lead }: { lead: LeadDetail }) {
+  const { data: meta } = useSalesMeta();
+  const can = useCan();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [other, setOther] = useState('');
+  const checklist = meta?.documents ?? [];
+  const extras = lead.documents.filter((d) => !checklist.some((c) => c.name === d.name)).map((d) => ({ name: d.name, required: false }));
+  const rows = [...checklist, ...extras];
+  const locked = lead.closurePending || !can('leads.edit');
+  const refresh = () => qc.invalidateQueries({ queryKey: ['lead', lead.id] });
+
+  async function upload(name: string, f: File) {
+    setBusy(name);
+    try {
+      const key = await uploadDocument(f);
+      await post(`/sales/leads/${lead.id}/documents`, { name, key, fileName: f.name });
+      await refresh();
+      toast('ok', `${name} uploaded`);
+      setOther('');
+    } catch (e) {
+      toast('err', (e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+  const remove = useMutation({
+    mutationFn: (id: string) => del(`/sales/leads/${lead.id}/documents/${id}`),
+    onSuccess: () => refresh(),
+    onError: (e) => toast('err', (e as Error).message),
+  });
+
+  const picker = (name: string, label: string) => (
+    <label className={cx('flex cursor-pointer items-center gap-1.5 rounded-md border border-dashed border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:border-brand-400 hover:text-brand-700', (busy !== null || !name.trim()) && 'pointer-events-none opacity-60')}>
+      <Upload className="size-4" /> {busy === name.trim() ? 'Uploading…' : label}
+      <input type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) upload(name.trim(), file); }} />
+    </label>
+  );
+
+  return (
+    <div className="space-y-2">
+      {!rows.length && <p className="text-sm text-slate-500">No checklist yet. Set the documents you collect in Sales settings → Order closure.</p>}
+      {rows.map((r, i) => {
+        const doc = lead.documents.find((d) => d.name === r.name);
+        return (
+          <div key={r.name} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2">
+            <span className={cx('grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold', doc ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-600')}>{doc ? <CheckCircle2 className="size-4" /> : i + 1}</span>
+            <div className="min-w-48 flex-1">
+              <div className="text-sm font-medium text-slate-900">{r.name}{r.required && <span className="text-red-600"> *</span>}</div>
+              <div className="text-xs text-slate-500">{doc ? `${doc.fileName ?? 'File'} · ${fmtDate(doc.createdAt)}${doc.uploadedBy ? ` · ${doc.uploadedBy.name}` : ''}` : 'Not uploaded'}</div>
+            </div>
+            {doc && <Button variant="ghost" onClick={() => openFile(doc.key)}><Eye className="size-4" /> View</Button>}
+            {!locked && picker(r.name, doc ? 'Replace' : 'Upload')}
+            {doc && !locked && <button aria-label={`Remove ${r.name}`} onClick={() => confirm(`Remove ${r.name}?`) && remove.mutate(doc.id)} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"><X className="size-4" /></button>}
+          </div>
+        );
+      })}
+      {!locked && (
+        <div className="flex flex-wrap items-center gap-2 pt-2">
+          <div className="w-64"><Input aria-label="Other document name" placeholder="Other document, e.g. Purchase order" value={other} onChange={(e) => setOther(e.target.value)} /></div>
+          {picker(other, 'Upload')}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Customer said yes: pick the agreed quote, check the papers, and either win it now or send it for approval. */
 function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const settings = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<{ closureApproval: boolean; closureDocs: string[] }>('/sales/closure-settings') });
+  const { data: meta } = useSalesMeta();
+  const settings = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<{ closureApproval: boolean }>('/sales/closure-settings') });
   const usable = lead.quotes.filter((q) => q.status === 'APPROVED' || q.status === 'SENT' || q.status === 'ACCEPTED');
   const [quoteId, setQuoteId] = useState(usable.find((q) => q.status === 'ACCEPTED')?.id ?? usable[0]?.id ?? '');
-  const [docs, setDocs] = useState<Doc[] | null>(null);
   const [note, setNote] = useState('');
-  if (settings.data && !docs) setDocs([...settings.data.closureDocs.map((name) => ({ name, key: null })), ...(settings.data.closureDocs.length ? [] : [{ name: 'Purchase order', key: null }])]);
-
-  const upload = async (i: number, f: File) => {
-    setDocs((d) => d!.map((x, j) => (j === i ? { ...x, busy: true } : x)));
-    try {
-      const key = await uploadDocument(f);
-      setDocs((d) => d!.map((x, j) => (j === i ? { ...x, key, file: f.name, busy: false } : x)));
-    } catch (e) {
-      toast('err', (e as Error).message);
-      setDocs((d) => d!.map((x, j) => (j === i ? { ...x, busy: false } : x)));
-    }
-  };
-  const required = new Set(settings.data?.closureApproval ? settings.data.closureDocs : []);
-  const missing = (docs ?? []).filter((d) => required.has(d.name) && !d.key);
+  const missing = (meta?.documents ?? []).filter((d) => d.required && !lead.documents.some((x) => x.name === d.name));
   const close = useMutation({
-    mutationFn: () => post<{ pending: boolean }>(`/sales/leads/${lead.id}/close-order`, {
-      quoteId: quoteId || undefined,
-      documents: (docs ?? []).filter((d) => d.key && d.name.trim()).map((d) => ({ name: d.name.trim(), key: d.key })),
-      note: note.trim() || undefined,
-    }),
+    mutationFn: () => post<{ pending: boolean }>(`/sales/leads/${lead.id}/close-order`, { quoteId: quoteId || undefined, documents: [], note: note.trim() || undefined }),
     onSuccess: (r) => {
       toast('ok', r.pending ? 'Sent for approval' : 'Order closed. The lead is won.');
       ['quotes', 'quote', 'approvals', 'approvals-count', 'targets', 'incentives'].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
@@ -512,10 +830,10 @@ function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose:
 
   return (
     <Modal open wide title="Close the order" onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={close.isPending} disabled={!settings.data || missing.length > 0 || (docs ?? []).some((d) => d.busy)} onClick={() => close.mutate()}>{settings.data?.closureApproval ? 'Send for approval' : 'Close order'}</Button></>}>
-      {!settings.data || !docs ? <Spinner /> : (
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={close.isPending} disabled={!settings.data || missing.length > 0} onClick={() => close.mutate()}>{settings.data?.closureApproval ? 'Send for approval' : 'Close order'}</Button></>}>
+      {!settings.data ? <Spinner /> : (
         <>
-          <p className="text-sm text-slate-600">{settings.data.closureApproval ? 'An approver checks the documents; the lead becomes won when they approve.' : 'The lead becomes won straight away.'} The quote's total and kW count towards targets and incentives.</p>
+          <p className="text-sm text-slate-600">{settings.data.closureApproval ? 'An approver checks the documents; the lead becomes won when they approve.' : 'The lead becomes won straight away.'} The quote's total and kW count towards targets and incentives, and the customer gets a customer code.</p>
           <Field label="Agreed quote" hint={usable.length ? 'The quote is marked as accepted.' : 'No sent quote on this lead. The order is closed without a value.'}>
             <Select value={quoteId} onChange={(e) => setQuoteId(e.target.value)}>
               <option value="">No quote</option>
@@ -524,29 +842,10 @@ function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose:
           </Field>
           <div>
             <div className="mb-1.5 text-sm font-medium text-slate-700">Documents</div>
-            <div className="space-y-2">
-              {docs.map((d, i) => (
-                <div key={i} className="flex flex-wrap items-center gap-2">
-                  {required.has(d.name) ? <span className="w-48 text-sm">{d.name} <span className="text-red-600">*</span></span>
-                    : <div className="w-48 shrink-0"><Input aria-label={`Document ${i + 1} name`} placeholder="Document name" value={d.name} onChange={(e) => setDocs(docs.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} /></div>}
-                  {d.key ? (
-                    <button onClick={() => openFile(d.key!)} className="flex items-center gap-1.5 text-sm text-brand-700 hover:underline"><CheckCircle2 className="size-4 text-emerald-600" /> {d.file ?? 'Attached'}</button>
-                  ) : (
-                    <label className={cx('flex cursor-pointer items-center gap-1.5 rounded-md border border-dashed border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:border-brand-400 hover:text-brand-700', d.busy && 'pointer-events-none opacity-60')}>
-                      <Paperclip className="size-4" /> {d.busy ? 'Uploading…' : 'Attach PDF or photo'}
-                      <input type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(i, f); }} />
-                    </label>
-                  )}
-                  {(d.key || !required.has(d.name)) && (
-                    <button aria-label={`Remove ${d.name || 'document'}`} onClick={() => setDocs(required.has(d.name) ? docs.map((x, j) => (j === i ? { ...x, key: null, file: undefined } : x)) : docs.filter((_, j) => j !== i))} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"><X className="size-4" /></button>
-                  )}
-                </div>
-              ))}
-              <Button variant="ghost" onClick={() => setDocs([...docs, { name: '', key: null }])}><Plus className="size-4" /> Another document</Button>
-            </div>
+            <DocumentsList lead={lead} />
           </div>
           <Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Payment terms, install date, anything the approver should know" /></Field>
-          {missing.length > 0 && <p className="text-sm text-amber-800">Still to attach: {missing.map((m) => m.name).join(', ')}</p>}
+          {missing.length > 0 && <p className="text-sm text-amber-800">Still to upload: {missing.map((m) => m.name).join(', ')}</p>}
           <ErrorText error={close.error} />
         </>
       )}

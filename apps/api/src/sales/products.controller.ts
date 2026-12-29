@@ -23,12 +23,16 @@ class ProductDto {
   @IsOptional() @nullable() @IsString() @MaxLength(40) systemType?: string | null;
   @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) capacityKw?: number | null;
   @IsOptional() @IsBoolean() active?: boolean;
+  /** PANEL / INVERTER / BATTERY: lets sales pick it as part of a lead's system. */
+  @IsOptional() @nullable() @IsIn(['PANEL', 'INVERTER', 'BATTERY']) kind?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) brand?: string | null;
   @IsOptional() @nullable() @IsUUID() itemId?: string | null; // the stock item this product draws (inventory)
 }
 
 class ProductQuery {
   @IsOptional() @IsString() q?: string;
   @IsOptional() @IsString() category?: string;
+  @IsOptional() @IsIn(['PANEL', 'INVERTER', 'BATTERY']) kind?: string;
   @IsOptional() @IsString() active?: string; // "all" to include hidden ones
 }
 
@@ -44,11 +48,13 @@ export class ProductsController {
       const where: Prisma.ProductWhereInput = {
         ...(q.active !== 'all' && { active: true }),
         ...(q.category && { category: q.category }),
+        ...(q.kind && { kind: q.kind }),
         ...(q.q?.trim() && {
           OR: [
             { name: { contains: q.q.trim(), mode: 'insensitive' } },
             { sku: { contains: q.q.trim(), mode: 'insensitive' } },
             { category: { contains: q.q.trim(), mode: 'insensitive' } },
+            { brand: { contains: q.q.trim(), mode: 'insensitive' } },
           ],
         }),
       };
@@ -124,6 +130,8 @@ export class ProductsController {
       ...(dto.systemType !== undefined && { systemType: t(dto.systemType) }),
       ...(dto.capacityKw !== undefined && { capacityKw: dto.capacityKw }),
       ...(dto.active !== undefined && { active: dto.active }),
+      ...(dto.kind !== undefined && { kind: dto.kind }),
+      ...(dto.brand !== undefined && { brand: t(dto.brand) }),
       ...(dto.itemId !== undefined && { itemId: dto.itemId }),
     };
   }

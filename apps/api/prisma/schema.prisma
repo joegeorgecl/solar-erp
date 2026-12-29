@@ -59,7 +59,8 @@ model Company {
   timezone            String        @default("Asia/Kolkata") // IANA name; decides what "today" means for this company
   lateAfter           String?       @map("late_after") // "09:45": a day started after this (company time) counts as late
   closureApproval     Boolean       @default(false) @map("closure_approval") // winning an order needs an approver's yes
-  closureDocs         String[]      @default([]) @map("closure_docs") // documents asked for when closing an order
+  closureDocs         String[]      @default([]) @map("closure_docs") // the lead document checklist, in order
+  optionalDocs        String[]      @default([]) @map("closure_docs_optional") // checklist entries that are not required
   poApprovalAbove     Decimal?      @default(50000) @map("po_approval_above") @db.Decimal(14, 2) // POs with a total above this need approval; null = never
   repeatComplaintDays Int           @default(30) @map("repeat_complaint_days") // a complaint within this many days of the site's last one is a repeat
   visitLeadDays       Int           @default(7) @map("visit_lead_days") // AMC visit tickets are raised this many days before they fall due
@@ -72,6 +73,7 @@ model Company {
 
   users         User[]
   customFields  CustomField[]
+  leadDocuments LeadDocument[]
   products      Product[]
   quotes        Quote[]
   approvals     ApprovalRequest[]
@@ -149,6 +151,7 @@ model User {
   teams              TeamMember[]
   regions            UserRegion[]
   assignedLeads      Lead[]                 @relation("LeadAssignee")
+  leadDocuments      LeadDocument[]         @relation("LeadDocUploader")
   createdLeads       Lead[]                 @relation("LeadCreator")
   activities         LeadActivity[]
   tasks              Task[]                 @relation("TaskAssignee")
@@ -327,49 +330,66 @@ enum Intent {
 }
 
 model Lead {
-  id             String            @id @default(uuid()) @db.Uuid
-  companyId      String            @map("company_id") @db.Uuid
-  company        Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  code           String // LD-0001, numbered per company
-  name           String
-  phone          String
-  altPhone       String?           @map("alt_phone")
-  email          String?
-  address        String?
-  city           String?
-  pincode        String?
-  regionId       String?           @map("region_id") @db.Uuid
-  region         Region?           @relation(fields: [regionId], references: [id], onDelete: SetNull)
-  sourceId       String?           @map("source_id") @db.Uuid
-  source         LeadSource?       @relation(fields: [sourceId], references: [id], onDelete: SetNull)
-  stageId        String            @map("stage_id") @db.Uuid
-  stage          LeadStage         @relation(fields: [stageId], references: [id])
-  intent         Intent            @default(WARM)
-  segment        String? // e.g. Residential / Commercial
-  requirement    String? // what the customer wants
-  estimatedValue Int?              @map("estimated_value") // rupees
-  assignedToId   String?           @map("assigned_to_id") @db.Uuid
-  assignedTo     User?             @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
-  createdById    String?           @map("created_by_id") @db.Uuid
-  createdBy      User?             @relation("LeadCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  nextFollowUpAt DateTime?         @map("next_follow_up_at")
-  lastActivityAt DateTime?         @map("last_activity_at")
-  latestRemark   String?           @map("latest_remark")
-  closedAt       DateTime?         @map("closed_at")
-  lostReason     String?           @map("lost_reason")
-  custom         Json              @default("{}") // company-defined fields (Phase 3)
-  siteLat        Float?            @map("site_lat") // pinned at the first visit check-in
-  siteLng        Float?            @map("site_lng")
-  wonKw          Decimal?          @map("won_kw") @db.Decimal(10, 3) // capacity of the accepted quote
-  closurePending Boolean           @default(false) @map("closure_pending") // order closure waiting for approval
-  createdAt      DateTime          @default(now()) @map("created_at")
-  updatedAt      DateTime          @updatedAt @map("updated_at")
-  activities     LeadActivity[]
-  tasks          Task[]
-  quotes         Quote[]
-  visits         Visit[]
-  approvals      ApprovalRequest[]
-  project        Project?
+  id                String            @id @default(uuid()) @db.Uuid
+  companyId         String            @map("company_id") @db.Uuid
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code              String // LD-0001, numbered per company
+  name              String
+  phone             String
+  altPhone          String?           @map("alt_phone")
+  email             String?
+  address           String?
+  city              String?
+  pincode           String?
+  regionId          String?           @map("region_id") @db.Uuid
+  region            Region?           @relation(fields: [regionId], references: [id], onDelete: SetNull)
+  sourceId          String?           @map("source_id") @db.Uuid
+  source            LeadSource?       @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  stageId           String            @map("stage_id") @db.Uuid
+  stage             LeadStage         @relation(fields: [stageId], references: [id])
+  intent            Intent            @default(WARM)
+  segment           String? // e.g. Residential / Commercial
+  requirement       String? // what the customer wants
+  estimatedValue    Int?              @map("estimated_value") // rupees
+  assignedToId      String?           @map("assigned_to_id") @db.Uuid
+  assignedTo        User?             @relation("LeadAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  createdById       String?           @map("created_by_id") @db.Uuid
+  createdBy         User?             @relation("LeadCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  nextFollowUpAt    DateTime?         @map("next_follow_up_at")
+  lastActivityAt    DateTime?         @map("last_activity_at")
+  latestRemark      String?           @map("latest_remark")
+  closedAt          DateTime?         @map("closed_at")
+  lostReason        String?           @map("lost_reason")
+  custom            Json              @default("{}") // company-defined fields (Phase 3)
+  siteLat           Float?            @map("site_lat") // pinned at the first visit check-in
+  siteLng           Float?            @map("site_lng")
+  wonKw             Decimal?          @map("won_kw") @db.Decimal(10, 3) // capacity of the accepted quote
+  closurePending    Boolean           @default(false) @map("closure_pending") // order closure waiting for approval
+  // Solar system the customer wants
+  capacityKw        Decimal?          @map("capacity_kw") @db.Decimal(10, 3)
+  systemType        String?           @map("system_type") // On-grid / Off-grid / Hybrid
+  roofType          String?           @map("roof_type")
+  monthlyBill       Int?              @map("monthly_bill") // rupees
+  monthlyUnits      Int?              @map("monthly_units") // kWh
+  subsidy           String? // e.g. PM Surya Ghar, None
+  loanNeeded        Boolean?          @map("loan_needed")
+  panelProductId    String?           @map("panel_product_id") @db.Uuid
+  panelProduct      Product?          @relation("LeadPanel", fields: [panelProductId], references: [id], onDelete: SetNull)
+  inverterProductId String?           @map("inverter_product_id") @db.Uuid
+  inverterProduct   Product?          @relation("LeadInverter", fields: [inverterProductId], references: [id], onDelete: SetNull)
+  // Billing
+  gstCategory       String?           @map("gst_category")
+  gstin             String?
+  customerCode      String?           @map("customer_code") // given when the order closes
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+  activities        LeadActivity[]
+  tasks             Task[]
+  quotes            Quote[]
+  visits            Visit[]
+  approvals         ApprovalRequest[]
+  project           Project?
+  documents         LeadDocument[]
 
   @@unique([companyId, code])
   @@index([companyId, stageId])
@@ -377,6 +397,25 @@ model Lead {
   @@index([companyId, phone])
   @@index([companyId, nextFollowUpAt])
   @@map("leads")
+}
+
+/// A paper on a lead's document checklist (Aadhaar, electricity bill…). One file per name.
+model LeadDocument {
+  id           String   @id @default(uuid()) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  company      Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  leadId       String   @map("lead_id") @db.Uuid
+  lead         Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  name         String
+  key          String // file key
+  fileName     String?  @map("file_name")
+  uploadedById String?  @map("uploaded_by_id") @db.Uuid
+  uploadedBy   User?    @relation("LeadDocUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([leadId, name])
+  @@index([companyId, leadId])
+  @@map("lead_documents")
 }
 
 enum ActivityType {
@@ -469,6 +508,7 @@ enum CustomFieldType {
   DATE
   SELECT
   CHECKBOX
+  CALCULATED
 }
 
 /// A company-defined extra field. Values live in the record's "custom" JSON, keyed by "key".
@@ -481,6 +521,8 @@ model CustomField {
   label     String
   type      CustomFieldType
   options   String[] // choices for SELECT
+  formula   String? // CALCULATED: e.g. "{lead.capacity_kw} * 4"
+  group     String? // tab it shows under on the lead, e.g. "Proposal details"
   required  Boolean         @default(false)
   sortOrder Int             @default(0) @map("sort_order")
   active    Boolean         @default(true)
@@ -492,27 +534,31 @@ model CustomField {
 
 /// Price book entry.
 model Product {
-  id          String          @id @default(uuid()) @db.Uuid
-  companyId   String          @map("company_id") @db.Uuid
-  company     Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name        String
-  sku         String?
-  category    String?
-  description String?
-  unit        String          @default("Nos")
-  price       Decimal         @db.Decimal(14, 2)
-  taxRate     Decimal         @default(18) @map("tax_rate") @db.Decimal(5, 2)
-  hsn         String? // HSN/SAC code for GST
-  segment     String? // e.g. Residential / Commercial
-  systemType  String?         @map("system_type") // e.g. On-grid / Hybrid / Off-grid
-  capacityKw  Decimal?        @map("capacity_kw") @db.Decimal(10, 3) // per unit
-  active      Boolean         @default(true)
-  itemId      String?         @map("item_id") @db.Uuid // the stock item one unit of this product draws (kits: leave empty)
-  item        Item?           @relation(fields: [itemId], references: [id], onDelete: SetNull)
-  createdAt   DateTime        @default(now()) @map("created_at")
-  updatedAt   DateTime        @updatedAt @map("updated_at")
-  quoteItems  QuoteItem[]
-  bookItems   PriceBookItem[]
+  id            String          @id @default(uuid()) @db.Uuid
+  companyId     String          @map("company_id") @db.Uuid
+  company       Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name          String
+  sku           String?
+  category      String?
+  description   String?
+  unit          String          @default("Nos")
+  price         Decimal         @db.Decimal(14, 2)
+  taxRate       Decimal         @default(18) @map("tax_rate") @db.Decimal(5, 2)
+  hsn           String? // HSN/SAC code for GST
+  segment       String? // e.g. Residential / Commercial
+  systemType    String?         @map("system_type") // e.g. On-grid / Hybrid / Off-grid
+  capacityKw    Decimal?        @map("capacity_kw") @db.Decimal(10, 3) // per unit
+  kind          String? // PANEL / INVERTER / BATTERY: picked on a lead's system
+  brand         String?
+  active        Boolean         @default(true)
+  itemId        String?         @map("item_id") @db.Uuid // the stock item one unit of this product draws (kits: leave empty)
+  item          Item?           @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+  quoteItems    QuoteItem[]
+  bookItems     PriceBookItem[]
+  leadPanels    Lead[]          @relation("LeadPanel")
+  leadInverters Lead[]          @relation("LeadInverter")
 
   @@unique([companyId, sku])
   @@index([companyId, name])

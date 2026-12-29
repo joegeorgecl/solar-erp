@@ -8,9 +8,10 @@ import { money, type PriceBook, type Product } from '../../lib/quotes';
 
 type Form = {
   name: string; sku: string; category: string; description: string; unit: string; price: string; taxRate: string; hsn: string;
-  segment: string; systemType: string; capacityKw: string; active: boolean; itemId: string;
+  segment: string; systemType: string; capacityKw: string; active: boolean; itemId: string; kind: string; brand: string;
 };
-const empty: Form = { name: '', sku: '', category: '', description: '', unit: 'Nos', price: '', taxRate: '18', hsn: '', segment: '', systemType: '', capacityKw: '', active: true, itemId: '' };
+const empty: Form = { name: '', sku: '', category: '', description: '', unit: 'Nos', price: '', taxRate: '18', hsn: '', segment: '', systemType: '', capacityKw: '', active: true, itemId: '', kind: '', brand: '' };
+const KINDS: Record<string, string> = { PANEL: 'Panel', INVERTER: 'Inverter', BATTERY: 'Battery' };
 const GST = ['0', '5', '12', '18', '28'];
 const SEGMENTS = ['Residential', 'Commercial', 'Industrial'];
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
@@ -52,7 +53,7 @@ function Products({ manage }: { manage: boolean }) {
   const body = (f: Form, active = f.active) => ({
     name: f.name, sku: f.sku || null, category: f.category || null, description: f.description || null, unit: f.unit || 'Nos',
     price: Number(f.price), taxRate: Number(f.taxRate), hsn: f.hsn || null, segment: f.segment || null, systemType: f.systemType || null,
-    capacityKw: f.capacityKw === '' ? null : Number(f.capacityKw), active,
+    capacityKw: f.capacityKw === '' ? null : Number(f.capacityKw), active, kind: f.kind || null, brand: f.brand || null,
     ...(invOn && { itemId: f.itemId || null }),
   });
   const save = useMutation({
@@ -67,7 +68,7 @@ function Products({ manage }: { manage: boolean }) {
   if (isLoading || !data) return <Spinner />;
   const s = q.trim().toLowerCase();
   const items = data.items.filter(
-    (p) => (showHidden || p.active) && (!category || p.category === category) && (!segment || p.segment === segment) && (!s || [p.name, p.sku, p.category, p.hsn, p.systemType].some((v) => v?.toLowerCase().includes(s))),
+    (p) => (showHidden || p.active) && (!category || p.category === category) && (!segment || p.segment === segment) && (!s || [p.name, p.sku, p.category, p.hsn, p.systemType, p.brand].some((v) => v?.toLowerCase().includes(s))),
   );
   const segments = [...new Set(data.items.map((p) => p.segment).filter(Boolean) as string[])].sort();
   const open = (p: Product | 'new') => {
@@ -117,7 +118,7 @@ function Products({ manage }: { manage: boolean }) {
                   <div className="font-medium">{p.name} {!p.active && <Badge>hidden</Badge>}</div>
                   <div className="text-xs text-slate-500">{[p.category, p.sku, p.hsn && `HSN ${p.hsn}`].filter(Boolean).join(' · ')}</div>
                 </td>
-                <td className="px-4 py-3 text-slate-600">{[p.segment, p.systemType].filter(Boolean).join(' · ') || '—'}</td>
+                <td className="px-4 py-3 text-slate-600">{[p.kind && KINDS[p.kind], p.brand, p.segment, p.systemType].filter(Boolean).join(' · ') || '—'}</td>
                 <td className="px-4 py-3 text-right tabular-nums text-slate-600">{p.capacityKw ?? '—'}</td>
                 <td className="px-4 py-3 text-slate-600">{p.unit}</td>
                 <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{money(p.listPrice)}</td>
@@ -146,6 +147,13 @@ function Products({ manage }: { manage: boolean }) {
           <Field label="Category"><Input list="product-categories" value={form.category} onChange={set('category')} /><datalist id="product-categories">{data.categories.map((c) => <option key={c} value={c} />)}</datalist></Field>
           <Field label="SKU / code"><Input value={form.sku} onChange={set('sku')} /></Field>
           <div className="sm:col-span-2"><Field label="Description" hint="Printed under the item on quotes."><Input value={form.description} onChange={set('description')} /></Field></div>
+          <Field label="Used as" hint="Panels and inverters can be picked on a lead's solar system">
+            <Select value={form.kind} onChange={set('kind')}>
+              <option value="">Other product</option>
+              {Object.entries(KINDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </Select>
+          </Field>
+          <Field label="Brand"><Input value={form.brand} onChange={set('brand')} placeholder="e.g. Waaree, Deye" /></Field>
           <Field label="Segment"><Input list="product-segments" value={form.segment} onChange={set('segment')} placeholder="e.g. Residential" /><datalist id="product-segments">{SEGMENTS.map((c) => <option key={c} value={c} />)}</datalist></Field>
           <Field label="Type" hint="e.g. On-grid, Hybrid, Off-grid"><Input value={form.systemType} onChange={set('systemType')} /></Field>
           <Field label="Capacity per unit (kW)" hint="Used for kW targets and per-kW incentives"><Input type="number" min={0} step="0.001" value={form.capacityKw} onChange={set('capacityKw')} /></Field>
@@ -172,7 +180,7 @@ function Products({ manage }: { manage: boolean }) {
 function toForm(p: Product): Form {
   return {
     name: p.name, sku: p.sku ?? '', category: p.category ?? '', description: p.description ?? '', unit: p.unit, price: String(p.listPrice ?? p.price),
-    taxRate: String(p.taxRate), hsn: p.hsn ?? '', segment: p.segment ?? '', systemType: p.systemType ?? '', capacityKw: p.capacityKw == null ? '' : String(p.capacityKw), active: p.active, itemId: p.itemId ?? '',
+    taxRate: String(p.taxRate), hsn: p.hsn ?? '', segment: p.segment ?? '', systemType: p.systemType ?? '', capacityKw: p.capacityKw == null ? '' : String(p.capacityKw), active: p.active, itemId: p.itemId ?? '', kind: p.kind ?? '', brand: p.brand ?? '',
   };
 }
 

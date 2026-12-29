@@ -9,6 +9,7 @@ import { notify, usersWithPermission } from '../common/notify';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { leadScope } from './scope';
 import { createProject } from '../ops/workflow';
+import { nextCode } from '../common/numbering';
 
 class DocDto {
   @IsString() @MinLength(1) @MaxLength(120) name: string;
@@ -24,6 +25,8 @@ class CloseOrderDto {
 class ClosureSettingsDto {
   @IsOptional() @IsBoolean() closureApproval?: boolean;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(120, { each: true }) closureDocs?: string[];
+  /** Names from closureDocs that may be left out. */
+  @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(120, { each: true }) optionalDocs?: string[];
 }
 
 const inr = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -55,6 +58,9 @@ export async function winLead(tx: Tx, companyId: string, actorId: string, leadId
  */
 export async function handOver(tx: Tx, companyId: string, actorId: string, leadId: string, quoteId: string | null) {
   const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, include: { plan: true } });
+  // A won order makes the lead a customer: give it a customer code once.
+  const won = await tx.lead.findUniqueOrThrow({ where: { id: leadId }, select: { customerCode: true } });
+  if (!won.customerCode) await tx.lead.update({ where: { id: leadId }, data: { customerCode: await nextCode(tx, companyId, 'customer', company.timezone) } });
   if (!company.plan.modules.includes('operations')) return;
   if (await tx.project.findUnique({ where: { leadId } })) return;
   const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId } });
@@ -85,7 +91,7 @@ export class OrdersController {
   @Get('closure-settings')
   settings(@Auth() auth: AuthContext) {
     return this.prisma.tenant(auth.companyId, (tx) =>
-      tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true } }),
+      tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true, optionalDocs: true } }),
     );
   }
 
@@ -98,8 +104,9 @@ export class OrdersController {
       data: {
         closureApproval: dto.closureApproval,
         closureDocs: dto.closureDocs && [...new Set(dto.closureDocs.map((d) => d.trim()).filter(Boolean))],
+        optionalDocs: dto.optionalDocs && [...new Set(dto.optionalDocs.map((d) => d.trim()).filter(Boolean))],
       },
-      select: { closureApproval: true, closureDocs: true },
+      select: { closureApproval: true, closureDocs: true, optionalDocs: true },
     });
   }
 
@@ -115,15 +122,23 @@ export class OrdersController {
       if (!lead) throw new NotFoundException('Lead not found');
       if (lead.stage.kind === 'WON') throw new BadRequestException('This order is already closed');
       if (lead.closurePending) throw new BadRequestException('This order is already waiting for approval');
-      const company = await tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true } });
+      const company = await tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true, optionalDocs: true } });
 
       for (const d of dto.documents) {
         if (!ownsKey(auth.companyId, d.key) || !d.key.includes('/closure/')) throw new BadRequestException(`Unknown file for "${d.name}"`);
       }
-      if (company.closureApproval) {
-        const missing = company.closureDocs.filter((n) => !dto.documents.some((d) => d.name === n));
-        if (missing.length) throw new BadRequestException(`Attach: ${missing.join(', ')}`);
+      // Papers attached here are kept on the lead's checklist too; papers already on the checklist go with the order.
+      for (const d of dto.documents) {
+        const name = d.name.trim();
+        await tx.leadDocument.upsert({
+          where: { leadId_name: { leadId: id, name } },
+          create: { companyId: auth.companyId, leadId: id, name, key: d.key, uploadedById: auth.id },
+          update: { key: d.key, uploadedById: auth.id, createdAt: new Date() },
+        });
       }
+      const onFile = await tx.leadDocument.findMany({ where: { leadId: id }, orderBy: { createdAt: 'asc' } });
+      const missing = company.closureDocs.filter((n) => !company.optionalDocs.includes(n) && !onFile.some((d) => d.name === n));
+      if (missing.length) throw new BadRequestException(`Upload first: ${missing.join(', ')}`);
 
       let quote: Quote | null = null;
       if (dto.quoteId) {
@@ -140,7 +155,7 @@ export class OrdersController {
         }
       }
       const value = quote ? quote.total.toNumber() : lead.estimatedValue ?? 0;
-      const docs = dto.documents.map((d) => ({ name: d.name.trim(), key: d.key }));
+      const docs = onFile.map((d) => ({ name: d.name, key: d.key }));
 
       if (!company.closureApproval) {
         await winLead(tx, auth.companyId, auth.id, id, quote);

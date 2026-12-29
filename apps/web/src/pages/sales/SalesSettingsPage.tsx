@@ -224,19 +224,24 @@ function Rules() {
   );
 }
 
-const FIELD_TYPES: Record<CustomFieldDef['type'], string> = { TEXT: 'Text', NUMBER: 'Number', DATE: 'Date', SELECT: 'Dropdown', CHECKBOX: 'Yes / no' };
+const FIELD_TYPES: Record<CustomFieldDef['type'], string> = { TEXT: 'Text', NUMBER: 'Number', DATE: 'Date', SELECT: 'Dropdown', CHECKBOX: 'Yes / no', CALCULATED: 'Calculated (formula)' };
 
 function CustomFields() {
   const qc = useQueryClient();
   const toast = useToast();
   const fields = useQuery({ queryKey: ['custom-fields'], queryFn: () => get<CustomFieldDef[]>('/sales/fields') });
   const [editing, setEditing] = useState<CustomFieldDef | 'new' | null>(null);
-  const [form, setForm] = useState({ label: '', type: 'TEXT' as CustomFieldDef['type'], options: '', required: false, active: true });
+  const { data: meta } = useSalesMeta();
+  const blank = { label: '', type: 'TEXT' as CustomFieldDef['type'], options: '', required: false, active: true, formula: '', group: '' };
+  const [form, setForm] = useState(blank);
   const done = () => { qc.invalidateQueries({ queryKey: ['custom-fields'] }); qc.invalidateQueries({ queryKey: ['sales-meta'] }); };
 
   const save = useMutation({
     mutationFn: () => {
-      const body = { label: form.label, type: form.type, options: form.options.split('\n').map((o) => o.trim()).filter(Boolean), required: form.required, active: form.active };
+      const body = {
+        label: form.label, type: form.type, options: form.options.split('\n').map((o) => o.trim()).filter(Boolean), required: form.required, active: form.active,
+        group: form.group.trim(), ...(form.type === 'CALCULATED' && { formula: form.formula }),
+      };
       return editing === 'new' ? post('/sales/fields', body) : patch(`/sales/fields/${(editing as CustomFieldDef).id}`, body);
     },
     onSuccess: () => { setEditing(null); done(); toast('ok', 'Field saved'); },
@@ -251,8 +256,8 @@ function CustomFields() {
   return (
     <>
       <div className="mb-3 flex items-center justify-between gap-4">
-        <p className="text-sm text-slate-500">Extra things you record about each lead, such as roof type or monthly electricity bill. They show on the lead form, the lead page and in import.</p>
-        <Button onClick={() => { save.reset(); setForm({ label: '', type: 'TEXT', options: '', required: false, active: true }); setEditing('new'); }}><Plus className="size-4" /> Add field</Button>
+        <p className="text-sm text-slate-500">Extra things you record about each lead, such as consumer number or Aadhaar number. Give fields a group to show them as tabs on the lead; the group "Order closure" also shows in the lead's Tools. Calculated fields work out a number from a formula.</p>
+        <Button onClick={() => { save.reset(); setForm(blank); setEditing('new'); }}><Plus className="size-4" /> Add field</Button>
       </div>
       {!list.length && <Card className="p-10 text-center text-sm text-slate-500">No custom fields yet.</Card>}
       {list.length > 0 && (
@@ -265,10 +270,10 @@ function CustomFields() {
               </div>
               <div className="flex-1">
                 <div className="font-medium">{f.label}{f.required && <span className="text-red-600"> *</span>}</div>
-                <div className="text-xs text-slate-500">{FIELD_TYPES[f.type]}{f.type === 'SELECT' && `: ${f.options.join(', ')}`}</div>
+                <div className="text-xs text-slate-500">{FIELD_TYPES[f.type]}{f.type === 'SELECT' && `: ${f.options.join(', ')}`}{f.type === 'CALCULATED' && <span className="font-mono">: {f.formula}</span>}{f.group && <> · <Badge>{f.group}</Badge></>}</div>
               </div>
               {!f.active && <Badge>hidden</Badge>}
-              <Button variant="ghost" title="Edit" onClick={() => { save.reset(); setForm({ label: f.label, type: f.type, options: f.options.join('\n'), required: f.required, active: f.active }); setEditing(f); }}><Pencil className="size-4" /></Button>
+              <Button variant="ghost" title="Edit" onClick={() => { save.reset(); setForm({ label: f.label, type: f.type, options: f.options.join('\n'), required: f.required, active: f.active, formula: f.formula ?? '', group: f.group ?? '' }); setEditing(f); }}><Pencil className="size-4" /></Button>
               <Button variant="ghost" title="Delete" onClick={() => confirm(`Delete the field "${f.label}"? It disappears from forms. Values already saved on leads are kept but hidden.`) && remove.mutate(f)}><Trash2 className="size-4" /></Button>
             </div>
           ))}
@@ -288,7 +293,22 @@ function CustomFields() {
             <textarea rows={4} value={form.options} onChange={(e) => setForm({ ...form, options: e.target.value })} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm shadow-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
           </Field>
         )}
-        {form.type !== 'CHECKBOX' && (
+        <Field label="Group" hint="Optional. Fields with the same group show together in a tab, e.g. Proposal details, Order closure.">
+          <Input list="field-groups" value={form.group} onChange={(e) => setForm({ ...form, group: e.target.value })} placeholder="More details" />
+          <datalist id="field-groups">{[...new Set(['Proposal details', 'Order closure', ...list.map((x) => x.group).filter(Boolean)])].map((g) => <option key={g!} value={g!} />)}</datalist>
+        </Field>
+        {form.type === 'CALCULATED' && (
+          <Field label="Formula" hint="Numbers, + - * / and brackets. Click a value to add it.">
+            <Input className="font-mono" value={form.formula} onChange={(e) => setForm({ ...form, formula: e.target.value })} placeholder="{lead.capacity_kw} * 4" />
+            <div className="mt-2 flex flex-wrap gap-1">
+              {[...(meta?.formulaVariables ?? []), ...list.filter((x) => (x.type === 'NUMBER' || x.type === 'CALCULATED') && x !== editing).map((x) => ({ name: `custom.${x.key}`, label: x.label }))].map((v) => (
+                <button key={v.name} type="button" title={`{${v.name}}`} onClick={() => setForm({ ...form, formula: `${form.formula}${form.formula && !form.formula.endsWith(' ') ? ' ' : ''}{${v.name}}` })}
+                  className="rounded-full border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:border-brand-400 hover:text-brand-700">{v.label}</button>
+              ))}
+            </div>
+          </Field>
+        )}
+        {form.type !== 'CHECKBOX' && form.type !== 'CALCULATED' && (
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-brand-600" checked={form.required} onChange={(e) => setForm({ ...form, required: e.target.checked })} /> Required for new leads</label>
         )}
         {editing !== 'new' && (
@@ -331,12 +351,12 @@ function QuoteSettings() {
 function ClosingSettings() {
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<{ closureApproval: boolean; closureDocs: string[] }>('/sales/closure-settings') });
-  const [form, setForm] = useState<{ closureApproval: boolean; closureDocs: string[] } | null>(null);
+  const q = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<{ closureApproval: boolean; closureDocs: string[]; optionalDocs: string[] }>('/sales/closure-settings') });
+  const [form, setForm] = useState<{ closureApproval: boolean; closureDocs: string[]; optionalDocs: string[] } | null>(null);
   const [adding, setAdding] = useState('');
   const save = useMutation({
     mutationFn: () => patch('/sales/closure-settings', form!),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['closure-settings'] }); setForm(null); toast('ok', 'Order closing settings saved'); },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['closure-settings'] }); qc.invalidateQueries({ queryKey: ['sales-meta'] }); setForm(null); toast('ok', 'Order closing settings saved'); },
   });
   if (!q.data) return <Spinner />;
   const f = form ?? q.data;
@@ -351,16 +371,21 @@ function ClosingSettings() {
         </span>
       </label>
       <div>
-        <div className="text-sm font-medium">Documents needed to close an order</div>
-        <p className="mb-2 text-sm text-slate-500">{f.closureApproval ? 'The order cannot be sent for approval until each one is attached.' : 'Shown as suggestions; required only when approval is on.'}</p>
-        <div className="mb-2 flex flex-wrap gap-2">
-          {f.closureDocs.map((d) => (
-            <span key={d} className="flex items-center gap-1 rounded-full bg-slate-100 py-1 pl-3 pr-1 text-sm">
-              {d}
-              <button aria-label={`Remove ${d}`} onClick={() => setForm({ ...f, closureDocs: f.closureDocs.filter((x) => x !== d) })} className="rounded-full px-1.5 text-slate-500 hover:bg-slate-200 hover:text-red-600">×</button>
-            </span>
+        <div className="text-sm font-medium">Document checklist</div>
+        <p className="mb-2 text-sm text-slate-500">Shown on every lead under Tools → Documents. An order can't be closed until the required ones are uploaded.</p>
+        <div className="mb-2 max-w-xl divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {f.closureDocs.map((d, i) => (
+            <div key={d} className="flex items-center gap-3 px-3 py-2 text-sm">
+              <span className="w-5 text-slate-400">{i + 1}</span>
+              <span className="flex-1">{d}</span>
+              <label className="flex items-center gap-1.5 text-slate-600">
+                <input type="checkbox" className="accent-brand-600" checked={!f.optionalDocs.includes(d)}
+                  onChange={(e) => setForm({ ...f, optionalDocs: e.target.checked ? f.optionalDocs.filter((x) => x !== d) : [...f.optionalDocs, d] })} /> Required
+              </label>
+              <button aria-label={`Remove ${d}`} onClick={() => setForm({ ...f, closureDocs: f.closureDocs.filter((x) => x !== d), optionalDocs: f.optionalDocs.filter((x) => x !== d) })} className="rounded px-1.5 text-slate-500 hover:bg-slate-100 hover:text-red-600">×</button>
+            </div>
           ))}
-          {!f.closureDocs.length && <span className="text-sm text-slate-400">None</span>}
+          {!f.closureDocs.length && <div className="px-3 py-2 text-sm text-slate-400">None yet. Common ones: Aadhaar card front, Aadhaar card back, PAN card, Latest electricity bill, Bank passbook or cancelled cheque, Land tax copy, Geotagged property photo.</div>}
         </div>
         <div className="flex max-w-md gap-2">
           <Input value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="e.g. Purchase order, Advance receipt, Aadhaar copy" />

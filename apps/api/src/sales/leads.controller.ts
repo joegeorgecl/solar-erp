@@ -3,7 +3,7 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Forbi
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
+  ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsEmail, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested,
 } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { todayRange } from '../common/dates';
@@ -16,6 +16,12 @@ import { normalizePhone } from './defaults';
 import { notify } from '../common/notify';
 import { assertCanMoveTo } from './closing';
 import { leadScope } from './scope';
+import { calculateFields } from '../common/formula';
+import { ownsKey } from '../common/files.controller';
+
+export const GST_CATEGORIES = [
+  'Registered Regular', 'Registered Composition', 'Unregistered', 'Consumer', 'SEZ', 'Overseas', 'Deemed Export', 'UIN Holders', 'Tax Deductor', 'Tax Collector', 'Input Service Distributor',
+];
 
 const INTENTS = ['HOT', 'WARM', 'COLD'] as const;
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -35,6 +41,25 @@ class LeadFields {
   @IsOptional() @nullable() @IsDateString() nextFollowUpAt?: string | null;
   /** Company-defined fields, keyed by field key. */
   @IsOptional() @IsObject() custom?: Record<string, unknown>;
+  // Solar system
+  @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) @Max(100000) capacityKw?: number | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(40) systemType?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(40) roofType?: string | null;
+  @IsOptional() @nullable() @IsInt() @Min(0) monthlyBill?: number | null;
+  @IsOptional() @nullable() @IsInt() @Min(0) monthlyUnits?: number | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(80) subsidy?: string | null;
+  @IsOptional() @nullable() @IsBoolean() loanNeeded?: boolean | null;
+  @IsOptional() @nullable() @IsUUID() panelProductId?: string | null;
+  @IsOptional() @nullable() @IsUUID() inverterProductId?: string | null;
+  // Billing
+  @IsOptional() @nullable() @IsIn(GST_CATEGORIES) gstCategory?: string | null;
+  @IsOptional() @nullable() @Matches(/^[0-9]{2}[A-Z0-9]{13}$/i, { message: 'GSTIN should be 15 letters and digits, like 32ABCDE1234F1Z5' }) gstin?: string | null;
+}
+
+class DocumentDto {
+  @IsString() @MinLength(1) @MaxLength(120) name: string;
+  @IsString() @MaxLength(200) key: string;
+  @IsOptional() @IsString() @MaxLength(200) fileName?: string;
 }
 
 class UpdateLeadDto extends LeadFields {
@@ -121,6 +146,8 @@ const leadInclude = {
   createdBy: { select: { id: true, name: true } },
 } satisfies Prisma.LeadInclude;
 
+const productPick = { select: { id: true, name: true, brand: true, kind: true, capacityKw: true, systemType: true, price: true } } as const;
+
 @RequireModule('sales')
 @Controller('sales/leads')
 export class LeadsController {
@@ -170,6 +197,9 @@ export class LeadsController {
         tasks: { orderBy: [{ status: 'asc' }, { dueAt: 'asc' }], include: { assignedTo: { select: { id: true, name: true } }, createdBy: { select: { id: true, name: true } } } },
         quotes: { orderBy: { createdAt: 'desc' }, select: { id: true, number: true, title: true, status: true, total: true, createdAt: true } },
         project: { select: { id: true, code: true, status: true } },
+        panelProduct: productPick,
+        inverterProduct: productPick,
+        documents: { orderBy: { createdAt: 'asc' }, select: { id: true, name: true, key: true, fileName: true, createdAt: true, uploadedBy: { select: { id: true, name: true } } } },
         visits: { orderBy: { scheduledAt: 'desc' }, take: 50, select: { id: true, purpose: true, status: true, scheduledAt: true, checkInAt: true, checkOutAt: true, checkInDistance: true, outcome: true, photos: true, assignedTo: { select: { id: true, name: true } } } },
       });
       // Other leads with the same phone, so duplicates are easy to spot.
@@ -178,7 +208,11 @@ export class LeadsController {
         select: { id: true, code: true, name: true, stage: { select: { name: true } }, createdAt: true },
         take: 10,
       });
-      return plain({ ...lead, duplicates });
+      // Calculated fields use the accepted quote, or else the newest one.
+      const quote = await tx.quote.findFirst({ where: { leadId: id, status: { notIn: ['DECLINED', 'REJECTED'] } }, orderBy: [{ decidedAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }], select: { total: true, capacityKw: true, status: true } });
+      const best = (await tx.quote.findFirst({ where: { leadId: id, status: 'ACCEPTED' }, select: { total: true, capacityKw: true } })) ?? quote;
+      const calculated = calculateFields(await leadFields(tx), lead, best);
+      return plain({ ...lead, duplicates, calculated });
     });
   }
 
@@ -246,7 +280,8 @@ export class LeadsController {
         data.custom = { ...(before.custom as object), ...cleanCustom(await leadFields(tx), custom, false) };
       }
       const lead = await tx.lead.update({ where: { id }, data, include: leadInclude });
-      const same = (a: unknown, b: unknown) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
+      const norm = (v: unknown) => (v instanceof Prisma.Decimal ? v.toNumber() : v ?? '');
+      const same = (a: unknown, b: unknown) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
       const changed = Object.keys(data).filter((k) => !same((before as any)[k], (data as any)[k]));
       if (changed.length) await this.log(tx, auth, id, 'EDIT', { data: { fields: changed } });
       return lead;
@@ -340,6 +375,39 @@ export class LeadsController {
         if (to.kind === 'WON') await handOver(tx, auth.companyId, auth.id, id, null);
       }
       return tx.lead.findUnique({ where: { id }, include: leadInclude });
+    });
+  }
+
+  /** Upload (or replace) one paper of the document checklist. The file itself is sent to /files first. */
+  @Post(':id/documents')
+  @RequirePermissions('leads.edit')
+  addDocument(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DocumentDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      await this.findVisible(tx, auth, id);
+      if (!ownsKey(auth.companyId, dto.key) || !dto.key.includes('/closure/')) throw new BadRequestException('Unknown file');
+      const name = dto.name.trim();
+      const data = { key: dto.key, fileName: dto.fileName?.trim() || null, uploadedById: auth.id, createdAt: new Date() };
+      const doc = await tx.leadDocument.upsert({
+        where: { leadId_name: { leadId: id, name } },
+        create: { companyId: auth.companyId, leadId: id, name, ...data },
+        update: data,
+      });
+      await this.log(tx, auth, id, 'EDIT', { data: { fields: [`document: ${name}`] } });
+      return doc;
+    });
+  }
+
+  @Delete(':id/documents/:docId')
+  @RequirePermissions('leads.edit')
+  removeDocument(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('docId', ParseUUIDPipe) docId: string) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const lead = await this.findVisible(tx, auth, id);
+      if (lead.closurePending) throw new BadRequestException('The order is waiting for approval; its documents can\'t change now');
+      const doc = await tx.leadDocument.findFirst({ where: { id: docId, leadId: id } });
+      if (!doc) throw new NotFoundException('Document not found');
+      await tx.leadDocument.delete({ where: { id: docId } });
+      await this.log(tx, auth, id, 'EDIT', { data: { fields: [`removed document: ${doc.name}`] } });
+      return { ok: true };
     });
   }
 
@@ -496,6 +564,7 @@ export class LeadsController {
       else data[k] = typeof v === 'string' ? v.trim() || null : v;
     }
     if (data.email) data.email = String(data.email).toLowerCase();
+    if (data.gstin) data.gstin = String(data.gstin).toUpperCase();
     return data;
   }
 
@@ -505,7 +574,13 @@ export class LeadsController {
     });
   }
 
-  private async checkRefs(tx: Tx, dto: { regionId?: string | null; sourceId?: string | null; stageId?: string }) {
+  private async checkRefs(tx: Tx, dto: { regionId?: string | null; sourceId?: string | null; stageId?: string; panelProductId?: string | null; inverterProductId?: string | null }) {
+    for (const [id, kind] of [[dto.panelProductId, 'PANEL'], [dto.inverterProductId, 'INVERTER']] as const) {
+      if (!id) continue;
+      const p = await tx.product.findUnique({ where: { id }, select: { kind: true } });
+      if (!p) throw new BadRequestException('Unknown product');
+      if (p.kind !== kind) throw new BadRequestException(`That product is not marked as ${kind === 'PANEL' ? 'a panel' : 'an inverter'}`);
+    }
     await ensureIds(tx.region, dto.regionId ? [dto.regionId] : [], 'region');
     await ensureIds(tx.leadSource, dto.sourceId ? [dto.sourceId] : [], 'source');
     await ensureIds(tx.leadStage, dto.stageId ? [dto.stageId] : [], 'stage');

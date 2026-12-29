@@ -16,6 +16,8 @@ export interface Product {
   segment: string | null;
   systemType: string | null;
   capacityKw: number | null;
+  kind: 'PANEL' | 'INVERTER' | 'BATTERY' | null;
+  brand: string | null;
   active: boolean;
   listPrice: number; // from the price book in force today (or the product's own price)
   floorPrice: number | null;

@@ -1,3 +1,6 @@
+import { plain } from '../common/decimal';
+import { FORMULA_VARIABLES } from '../common/formula';
+import { GST_CATEGORIES } from './leads.controller';
 import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ArrayUnique, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
@@ -57,14 +60,23 @@ export class SalesSettingsController {
   meta(@Auth() auth: AuthContext) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await ensureSalesDefaults(tx, auth.companyId); // companies created before Phase 2
-      const [stages, sources, regions, users, fields] = await Promise.all([
+      const product = { select: { id: true, name: true, brand: true, capacityKw: true, systemType: true } } as const;
+      const [stages, sources, regions, users, fields, panels, inverters, company] = await Promise.all([
         tx.leadStage.findMany({ orderBy: { sortOrder: 'asc' } }),
         tx.leadSource.findMany({ orderBy: { name: 'asc' } }),
         tx.region.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }),
         tx.user.findMany({ where: { status: 'ACTIVE' }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
         leadFields(tx),
+        tx.product.findMany({ where: { kind: 'PANEL', active: true }, orderBy: [{ brand: 'asc' }, { name: 'asc' }], ...product }),
+        tx.product.findMany({ where: { kind: 'INVERTER', active: true }, orderBy: [{ brand: 'asc' }, { capacityKw: 'asc' }, { name: 'asc' }], ...product }),
+        tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureDocs: true, optionalDocs: true } }),
       ]);
-      return { stages, sources, regions, users, fields: fields.filter((f) => f.active) };
+      return plain({
+        stages, sources, regions, users, fields: fields.filter((f) => f.active), panels, inverters,
+        documents: company.closureDocs.map((name) => ({ name, required: !company.optionalDocs.includes(name) })),
+        gstCategories: GST_CATEGORIES,
+        formulaVariables: FORMULA_VARIABLES,
+      });
     });
   }
 
