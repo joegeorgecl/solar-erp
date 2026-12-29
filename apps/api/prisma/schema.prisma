@@ -77,6 +77,8 @@ model Company {
   ksebSections  KsebSection[]
   formTemplates FormTemplate[]
   formResponses FormResponse[]
+  workOrders    WorkOrder[]
+  boqKits       BoqKit[]
   products      Product[]
   quotes        Quote[]
   approvals     ApprovalRequest[]
@@ -156,6 +158,8 @@ model User {
   assignedLeads      Lead[]                 @relation("LeadAssignee")
   leadDocuments      LeadDocument[]         @relation("LeadDocUploader")
   formResponses      FormResponse[]         @relation("FormFiller")
+  workOrders         WorkOrder[]            @relation("WorkOrderAssignee")
+  workOrdersMade     WorkOrder[]            @relation("WorkOrderCreator")
   createdLeads       Lead[]                 @relation("LeadCreator")
   activities         LeadActivity[]
   tasks              Task[]                 @relation("TaskAssignee")
@@ -973,6 +977,8 @@ model Project {
   returns        StockReturn[]
   amcs           AmcContract[]
   tickets        ServiceTicket[]
+  forms          FormResponse[]
+  workOrders     WorkOrder[]
 
   @@unique([companyId, code])
   @@index([companyId, status])
@@ -986,29 +992,30 @@ enum StepStatus {
 }
 
 model ProjectStep {
-  id         String     @id @default(uuid()) @db.Uuid
-  companyId  String     @map("company_id") @db.Uuid
-  company    Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  projectId  String     @map("project_id") @db.Uuid
-  project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  id         String         @id @default(uuid()) @db.Uuid
+  companyId  String         @map("company_id") @db.Uuid
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  projectId  String         @map("project_id") @db.Uuid
+  project    Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
   key        String // unique within the project; dependsOn refers to these
   track      String // work | docs
   name       String
   sort       Int
-  dependsOn  String[]   @default([]) @map("depends_on")
-  paymentKey String?    @map("payment_key") // done by itself once this payment stage is fully paid
+  dependsOn  String[]       @default([]) @map("depends_on")
+  paymentKey String?        @map("payment_key") // done by itself once this payment stage is fully paid
   trigger    String? // done by itself on an inventory event: boq_drafted | boq_confirmed | dispatched | delivered
-  ownerId    String?    @map("owner_id") @db.Uuid
-  owner      User?      @relation("StepOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  dueDate    DateTime?  @map("due_date") @db.Date
-  plannedFor DateTime?  @map("planned_for") @db.Date // the day the coordinator sends someone
-  status     StepStatus @default(PENDING)
-  doneAt     DateTime?  @map("done_at")
-  doneById   String?    @map("done_by_id") @db.Uuid
-  doneBy     User?      @relation("StepDoneBy", fields: [doneById], references: [id], onDelete: SetNull)
+  ownerId    String?        @map("owner_id") @db.Uuid
+  owner      User?          @relation("StepOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  dueDate    DateTime?      @map("due_date") @db.Date
+  plannedFor DateTime?      @map("planned_for") @db.Date // the day the coordinator sends someone
+  status     StepStatus     @default(PENDING)
+  doneAt     DateTime?      @map("done_at")
+  doneById   String?        @map("done_by_id") @db.Uuid
+  doneBy     User?          @relation("StepDoneBy", fields: [doneById], references: [id], onDelete: SetNull)
   note       String?
-  photos     String[]   @default([])
-  createdAt  DateTime   @default(now()) @map("created_at")
+  photos     String[]       @default([])
+  forms      FormResponse[]
+  createdAt  DateTime       @default(now()) @map("created_at")
 
   @@unique([projectId, key])
   @@index([companyId, ownerId, status])
@@ -1730,8 +1737,8 @@ model FormTemplate {
   companyId String         @map("company_id") @db.Uuid
   company   Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
   name      String
-  appliesTo String         @map("applies_to") // SURVEY | SERVICE
-  typeKeys  String[]       @default([]) @map("type_keys") // SERVICE: the ticket types it is for; empty = all
+  appliesTo String         @map("applies_to") // SURVEY | SERVICE | QC
+  typeKeys  String[]       @default([]) @map("type_keys") // SERVICE: ticket types (empty = all); QC: project step keys
   required  Boolean        @default(false) // must be complete before check-out / closing the ticket
   active    Boolean        @default(true)
   fields    Json           @default("[]") // [{ key, label, type, options?, required?, unit?, hint? }]
@@ -1759,6 +1766,10 @@ model FormResponse {
   visit      Visit?         @relation(fields: [visitId], references: [id], onDelete: Cascade)
   ticketId   String?        @map("ticket_id") @db.Uuid
   ticket     ServiceTicket? @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  stepId     String?        @map("step_id") @db.Uuid
+  step       ProjectStep?   @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  projectId  String?        @map("project_id") @db.Uuid
+  project    Project?       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   leadId     String?        @map("lead_id") @db.Uuid
   lead       Lead?          @relation(fields: [leadId], references: [id], onDelete: Cascade)
   filledById String?        @map("filled_by_id") @db.Uuid
@@ -1768,6 +1779,59 @@ model FormResponse {
 
   @@unique([visitId, templateId])
   @@unique([ticketId, templateId])
+  @@unique([stepId, templateId])
+  @@index([companyId, projectId])
   @@index([companyId, leadId])
   @@map("form_responses")
+}
+
+/// Work given to a staff crew or an outside contractor on a project, e.g. the installation.
+model WorkOrder {
+  id              String    @id @default(uuid()) @db.Uuid
+  companyId       String    @map("company_id") @db.Uuid
+  company         Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  code            String
+  projectId       String    @map("project_id") @db.Uuid
+  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title           String
+  scope           String? // what is to be done, materials supplied by whom, etc.
+  stepKeys        String[]  @default([]) @map("step_keys") // the project steps this work covers
+  assigneeType    String    @default("staff") @map("assignee_type") // staff | contractor
+  assignedToId    String?   @map("assigned_to_id") @db.Uuid
+  assignedTo      User?     @relation("WorkOrderAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  contractorName  String?   @map("contractor_name")
+  contractorPhone String?   @map("contractor_phone")
+  amount          Decimal?  @db.Decimal(14, 2) // agreed amount, for a contractor
+  startDate       DateTime? @map("start_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  status          String    @default("DRAFT") // DRAFT | ISSUED | IN_PROGRESS | DONE | CANCELLED
+  issuedAt        DateTime? @map("issued_at")
+  completedAt     DateTime? @map("completed_at")
+  completionNote  String?   @map("completion_note")
+  cancelReason    String?   @map("cancel_reason")
+  createdById     String?   @map("created_by_id") @db.Uuid
+  createdBy       User?     @relation("WorkOrderCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@unique([companyId, code])
+  @@index([companyId, status])
+  @@index([projectId])
+  @@map("work_orders")
+}
+
+/// A saved material kit, e.g. "3 kW on-grid", used to fill a project's material list.
+model BoqKit {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name      String
+  notes     String?
+  active    Boolean  @default(true)
+  lines     Json     @default("[]") // [{ itemId, qty, perKw }]: perKw = qty for each kW of the project
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([companyId, name])
+  @@map("boq_kits")
 }

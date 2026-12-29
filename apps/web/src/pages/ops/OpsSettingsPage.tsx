@@ -5,6 +5,7 @@ import { Badge, Button, Card, ErrorText, Input, PageHeader, Select, Spinner, cx,
 import { del, get, patch, post } from '../../lib/api';
 import { TRACK_LABEL, type Track } from '../../lib/ops';
 import { useMe } from '../../lib/auth';
+import { FormTemplates } from '../../components/FormDesigner';
 
 interface TStep { key: string; track: Track; name: string; days: number; roleId: string | null; dependsOn: string[]; paymentKey: string | null; trigger?: string | null }
 
@@ -74,6 +75,10 @@ export default function OpsSettingsPage() {
           </Card>
         ))}
       </div>
+      <section className="mt-10">
+        <h2 className="mb-2 font-semibold">QC checklists</h2>
+        <FormTemplates appliesTo="QC" types={[...new Map(data.items.flatMap((t) => t.steps).map((s) => [s.key, { key: s.key, name: s.name }])).values()]} />
+      </section>
     </div>
   );
 }

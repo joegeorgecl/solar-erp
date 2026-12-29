@@ -13,7 +13,7 @@ const textarea = 'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sh
  * The forms for one visit or ticket: which to fill, how far each is, and buttons to fill or view.
  * `base` is the visit or ticket URL, e.g. /sales/visits/<id>.
  */
-export function FormsPanel({ base, emptyText }: { base: string; emptyText?: string }) {
+export function FormsPanel({ base, emptyText, title }: { base: string; emptyText?: string; title?: string }) {
   const { data, isLoading } = useQuery({ queryKey: ['forms', base], queryFn: () => get<FormsState>(`${base}/forms`) });
   const [filling, setFilling] = useState<{ templateId: string; name: string; fields: FormField[]; answers: Answers } | null>(null);
   const [viewing, setViewing] = useState<FormResponse | null>(null);
@@ -24,10 +24,12 @@ export function FormsPanel({ base, emptyText }: { base: string; emptyText?: stri
     // filled with a form that has since been turned off
     ...data.responses.filter((r) => !data.templates.some((t) => t.id === r.templateId)).map((r) => ({ t: null, r })),
   ];
-  if (!rows.length) return <p className="text-sm text-slate-500">{emptyText ?? 'No forms are set up for this.'}</p>;
+  // With a title, the panel only shows when there is a form; otherwise it says there is none.
+  if (!rows.length) return title ? null : <p className="text-sm text-slate-500">{emptyText ?? 'No forms are set up for this.'}</p>;
 
   return (
     <div className="space-y-2">
+      {title && <div className="text-sm font-medium text-slate-700">{title}</div>}
       {rows.map(({ t, r }) => {
         const fields = r?.fields ?? t!.fields;
         const p = progress(t?.fields ?? fields, r?.answers ?? {});
@@ -77,6 +79,7 @@ function FormFillModal({ base, templateId, name, fields, answers: initial, onClo
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['forms'] });
       qc.invalidateQueries({ queryKey: ['lead-forms'] });
+      qc.invalidateQueries({ queryKey: ['project'] });
       toast('ok', r.complete ? `${name} saved` : `${name} saved. Some required answers are still empty.`);
       onClose();
     },

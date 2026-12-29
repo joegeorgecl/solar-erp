@@ -20,7 +20,7 @@ const f = (label: string, type: FormFieldType, extra: Partial<FormField> = {}): 
   ...extra,
 });
 
-export const DEFAULT_FORMS: { name: string; appliesTo: 'SURVEY' | 'SERVICE'; fields: FormField[] }[] = [
+export const DEFAULT_FORMS: { name: string; appliesTo: 'SURVEY' | 'SERVICE' | 'QC'; typeKeys?: string[]; fields: FormField[] }[] = [
   {
     name: 'Site survey',
     appliesTo: 'SURVEY',
@@ -60,6 +60,29 @@ export const DEFAULT_FORMS: { name: string; appliesTo: 'SURVEY' | 'SERVICE'; fie
       f('Earthing checked?', 'YES_NO'),
       f('Cables and connectors', 'CHOICE', { options: ['Good', 'Loose', 'Burnt or damaged'] }),
       f('Before and after photos', 'PHOTO'),
+      f('Customer signature', 'SIGNATURE'),
+    ],
+  },
+  {
+    // Shown on the "Quality check and commissioning" step of the starter workflow.
+    name: 'Installation QC',
+    appliesTo: 'QC',
+    typeKeys: ['qc'],
+    fields: [
+      f('Structure and panels', 'HEADING'),
+      f('Structure bolts tightened?', 'YES_NO', { required: true }),
+      f('Panels clamped and aligned?', 'YES_NO', { required: true }),
+      f('Panel serial numbers noted?', 'YES_NO'),
+      f('Wiring and safety', 'HEADING'),
+      f('DC cables in conduit, labelled?', 'YES_NO', { required: true }),
+      f('ACDB / DCDB with SPD fitted?', 'YES_NO', { required: true }),
+      f('Earthing resistance', 'NUMBER', { unit: 'ohm', hint: 'Should be under 5 ohm' }),
+      f('Lightning arrester fitted?', 'YES_NO'),
+      f('Commissioning', 'HEADING'),
+      f('Inverter serial number', 'TEXT', { required: true }),
+      f('Generation at handover', 'NUMBER', { unit: 'kW' }),
+      f('Monitoring app set up for the customer?', 'YES_NO'),
+      f('Photos of the finished work', 'PHOTO', { required: true }),
       f('Customer signature', 'SIGNATURE'),
     ],
   },

@@ -10,7 +10,10 @@ type Row = FormField & { optionsText: string; id: number };
 let nextId = 1;
 const toRow = (f: FormField): Row => ({ ...f, optionsText: (f.options ?? []).join('\n'), id: nextId++ });
 
-export function FormTemplates({ appliesTo, types }: { appliesTo: 'SURVEY' | 'SERVICE'; types?: { key: string; name: string }[] }) {
+type Applies = 'SURVEY' | 'SERVICE' | 'QC';
+const WHEN: Record<Applies, string> = { SURVEY: 'checking out of the visit', SERVICE: 'the ticket is closed', QC: 'the step is marked done' };
+
+export function FormTemplates({ appliesTo, types }: { appliesTo: Applies; types?: { key: string; name: string }[] }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { data } = useQuery({ queryKey: ['form-templates', appliesTo], queryFn: () => get<FormTemplate[]>(`/forms/templates?appliesTo=${appliesTo}`) });
@@ -29,10 +32,11 @@ export function FormTemplates({ appliesTo, types }: { appliesTo: 'SURVEY' | 'SER
         <p className="max-w-2xl text-sm text-slate-500">
           {appliesTo === 'SURVEY'
             ? 'Filled in on the phone during a site survey visit (a visit whose purpose has "survey" in it), after checking in. The filled forms show on the lead under Tools → Site survey.'
-            : 'Filled in by the technician on a service ticket. A form can be limited to some ticket types.'}
-          {' '}A required form must be complete before {appliesTo === 'SURVEY' ? 'checking out of the visit' : 'the ticket is closed'}.
+            : appliesTo === 'SERVICE' ? 'Filled in by the technician on a service ticket. A form can be limited to some ticket types.'
+            : 'Quality checklists filled in on a project step, such as the installation or the final quality check. Pick the steps each one is for.'}
+          {' '}A required {appliesTo === 'QC' ? 'checklist' : 'form'} must be complete before {WHEN[appliesTo]}.
         </p>
-        <Button onClick={() => setEditing('new')}><Plus className="size-4" /> New form</Button>
+        <Button onClick={() => setEditing('new')}><Plus className="size-4" /> {appliesTo === 'QC' ? 'New checklist' : 'New form'}</Button>
       </div>
       {!data.length && <Card className="p-6 text-center text-sm text-slate-500">No forms yet.</Card>}
       {data.map((t) => {
@@ -49,6 +53,7 @@ export function FormTemplates({ appliesTo, types }: { appliesTo: 'SURVEY' | 'SER
               <div className="text-xs text-slate-500">
                 {questions} question{questions === 1 ? '' : 's'} · filled {t.used} time{t.used === 1 ? '' : 's'}
                 {appliesTo === 'SERVICE' && <> · {t.typeKeys.length ? t.typeKeys.map(typeName).join(', ') : 'all ticket types'}</>}
+                {appliesTo === 'QC' && <> · on {t.typeKeys.length ? t.typeKeys.map(typeName).join(', ') : <span className="text-amber-700">no step</span>}</>}
               </div>
             </div>
             <Button variant="secondary" onClick={() => setEditing(t)}><Pencil className="size-4" /> Edit</Button>
@@ -61,7 +66,7 @@ export function FormTemplates({ appliesTo, types }: { appliesTo: 'SURVEY' | 'SER
   );
 }
 
-function TemplateModal({ appliesTo, types, t, onClose }: { appliesTo: 'SURVEY' | 'SERVICE'; types?: { key: string; name: string }[]; t: FormTemplate | null; onClose: () => void }) {
+function TemplateModal({ appliesTo, types, t, onClose }: { appliesTo: Applies; types?: { key: string; name: string }[]; t: FormTemplate | null; onClose: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState(t?.name ?? '');
@@ -79,22 +84,22 @@ function TemplateModal({ appliesTo, types, t, onClose }: { appliesTo: 'SURVEY' |
         ...(f.key && { key: f.key }), label: f.label, type: f.type, required: f.required, unit: f.unit, hint: f.hint,
         ...((f.type === 'CHOICE' || f.type === 'MULTI') && { options: optionsText.split('\n').map((o) => o.trim()).filter(Boolean) }),
       }));
-      const body = { name, required, active, fields, ...(appliesTo === 'SERVICE' && { typeKeys }) };
+      const body = { name, required, active, fields, ...(appliesTo !== 'SURVEY' && { typeKeys }) };
       return t ? patch(`/forms/templates/${t.id}`, body) : post('/forms/templates', { ...body, appliesTo });
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['form-templates'] }); qc.invalidateQueries({ queryKey: ['forms'] }); toast('ok', 'Form saved'); onClose(); },
   });
 
   return (
-    <Modal open wide title={t ? `Edit ${t.name}` : 'New form'} onClose={onClose}
-      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!name.trim()} loading={save.isPending} onClick={() => save.mutate()}>Save form</Button></>}>
-      <Field label="Form name"><Input autoFocus={!t} value={name} onChange={(e) => setName(e.target.value)} placeholder={appliesTo === 'SURVEY' ? 'e.g. Site survey' : 'e.g. Cleaning checklist'} /></Field>
+    <Modal open wide title={t ? `Edit ${t.name}` : appliesTo === 'QC' ? 'New checklist' : 'New form'} onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={!name.trim() || (appliesTo === 'QC' && !typeKeys.length)} loading={save.isPending} onClick={() => save.mutate()}>Save</Button></>}>
+      <Field label="Form name"><Input autoFocus={!t} value={name} onChange={(e) => setName(e.target.value)} placeholder={appliesTo === 'SURVEY' ? 'e.g. Site survey' : appliesTo === 'QC' ? 'e.g. Installation QC' : 'e.g. Cleaning checklist'} /></Field>
       <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-        <label className="flex items-center gap-2"><input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} /> Must be complete before {appliesTo === 'SURVEY' ? 'check-out' : 'closing the ticket'}</label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={required} onChange={(e) => setRequired(e.target.checked)} /> Must be complete before {WHEN[appliesTo]}</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> In use</label>
       </div>
-      {appliesTo === 'SERVICE' && types && (
-        <Field label="Ticket types" hint="Leave all unticked to use it on every ticket type" group>
+      {appliesTo !== 'SURVEY' && types && (
+        <Field label={appliesTo === 'QC' ? 'Project steps' : 'Ticket types'} hint={appliesTo === 'QC' ? 'The checklist is filled in on these steps' : 'Leave all unticked to use it on every ticket type'} group>
           <CheckList columns={2} options={types.map((x) => ({ id: x.key, label: x.name }))} value={typeKeys} onChange={setTypeKeys} />
         </Field>
       )}

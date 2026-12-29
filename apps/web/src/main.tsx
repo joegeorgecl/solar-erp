@@ -43,12 +43,14 @@ import PaymentsPage from './pages/ops/PaymentsPage';
 import ClaimsPage from './pages/ops/ClaimsPage';
 import OpsReportsPage from './pages/ops/OpsReportsPage';
 import OpsSettingsPage from './pages/ops/OpsSettingsPage';
+import { WorkOrderDetailPage, WorkOrderPrintPage, WorkOrdersPage } from './pages/ops/WorkOrders';
 import ItemsPage, { ItemDetailPage } from './pages/inv/ItemsPage';
 import LedgerPage from './pages/inv/LedgerPage';
 import DispatchPage from './pages/inv/DispatchPage';
 import { PoDetailPage, PoFormPage, PosPage, VendorsPage } from './pages/inv/PurchasePages';
 import { DemandPage, InvDashboardPage, StockAwayPage } from './pages/inv/InvPages';
 import { CostPage, InvReportsPage, InvSettingsPage } from './pages/inv/CostReportsSettings';
+import { KitsPage } from './pages/inv/KitsPage';
 import { TicketsPage } from './pages/amc/TicketsPage';
 import { TicketDetailPage } from './pages/amc/TicketDetailPage';
 import { CompletedProjectsPage, ContractDetailPage, ContractsPage } from './pages/amc/ContractsPage';
@@ -97,6 +99,7 @@ createRoot(document.getElementById('root')!).render(
 
             {/* Printable pages: no menu, just the document. */}
             <Route path="/print/quotes/:id" element={<Gate area="user"><QuotePrintPage /></Gate>} />
+            <Route path="/print/work-orders/:id" element={<Gate area="user"><WorkOrderPrintPage /></Gate>} />
 
             <Route path="/" element={<Gate area="user"><AppLayout /></Gate>}>
               <Route index element={<HomePage />} />
@@ -118,6 +121,7 @@ createRoot(document.getElementById('root')!).render(
               <Route path="inv" element={<InvDashboardPage />} />
               <Route path="inv/items" element={<ItemsPage />} />
               <Route path="inv/items/:id" element={<ItemDetailPage />} />
+              <Route path="inv/kits" element={<KitsPage />} />
               <Route path="inv/ledger" element={<LedgerPage />} />
               <Route path="inv/demand" element={<DemandPage />} />
               <Route path="inv/pos" element={<PosPage />} />
@@ -144,6 +148,8 @@ createRoot(document.getElementById('root')!).render(
               <Route path="ops/claims" element={<ClaimsPage />} />
               <Route path="ops/reports" element={<OpsReportsPage />} />
               <Route path="ops/settings" element={<OpsSettingsPage />} />
+              <Route path="ops/work-orders" element={<WorkOrdersPage />} />
+              <Route path="ops/work-orders/:id" element={<WorkOrderDetailPage />} />
               <Route path="sales/visits" element={<VisitsPage />} />
               <Route path="field/team" element={<FieldTeamPage />} />
               <Route path="sales/field" element={<Navigate to="/field/team" replace />} />

@@ -8,10 +8,14 @@ export type { FormField, FormFieldType };
 export const FIELD_TYPES: FormFieldType[] = ['HEADING', 'TEXT', 'LONG_TEXT', 'NUMBER', 'YES_NO', 'CHOICE', 'MULTI', 'DATE', 'PHOTO', 'SIGNATURE'];
 export const MAX_PHOTOS = 10;
 
+export type Applies = 'SURVEY' | 'SERVICE' | 'QC';
+/** Where a form is filled: a site survey visit, a service ticket or a project step. */
+export type FormPlace = { visitId: string } | { ticketId: string } | { stepId: string };
+
 /** Gives every company its starter forms (called when a company is created). */
 export async function seedForms(tx: Tx, companyId: string) {
   await tx.formTemplate.createMany({
-    data: DEFAULT_FORMS.map((d, i) => ({ companyId, name: d.name, appliesTo: d.appliesTo, fields: d.fields as object[], sortOrder: i })),
+    data: DEFAULT_FORMS.map((d, i) => ({ companyId, name: d.name, appliesTo: d.appliesTo, typeKeys: d.typeKeys ?? [], fields: d.fields as object[], sortOrder: i })),
   });
 }
 
@@ -113,13 +117,19 @@ export function cleanAnswers(companyId: string, fields: FormField[], input: Reco
   return { answers, complete: missing.length === 0, missing };
 }
 
+/** Service forms with no ticket types fit every ticket; QC checklists fit only the steps they name. */
+function fitsHere(t: { typeKeys: string[] }, appliesTo: Applies, typeKey?: string) {
+  if (appliesTo === 'QC') return !!typeKey && t.typeKeys.includes(typeKey);
+  return !typeKey || !t.typeKeys.length || t.typeKeys.includes(typeKey);
+}
+
 /** The template list for one place a form is filled, with what has been filled so far. */
-export async function formsFor(tx: Tx, where: { visitId: string } | { ticketId: string }, appliesTo: 'SURVEY' | 'SERVICE', typeKey?: string) {
+export async function formsFor(tx: Tx, where: FormPlace, appliesTo: Applies, typeKey?: string) {
   const [templates, responses] = await Promise.all([
     tx.formTemplate.findMany({ where: { appliesTo, active: true }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }),
     tx.formResponse.findMany({ where, include: { filledBy: { select: { id: true, name: true } } }, orderBy: { createdAt: 'asc' } }),
   ]);
-  const fits = templates.filter((t) => !typeKey || !t.typeKeys.length || t.typeKeys.includes(typeKey));
+  const fits = templates.filter((t) => fitsHere(t, appliesTo, typeKey));
   return {
     templates: fits.map((t) => ({ id: t.id, name: t.name, required: t.required, fields: t.fields })),
     responses,
@@ -127,7 +137,7 @@ export async function formsFor(tx: Tx, where: { visitId: string } | { ticketId: 
 }
 
 /** Throws when a required form for this visit or ticket has not been completed. */
-export async function assertRequiredForms(tx: Tx, where: { visitId: string } | { ticketId: string }, appliesTo: 'SURVEY' | 'SERVICE', typeKey?: string) {
+export async function assertRequiredForms(tx: Tx, where: FormPlace, appliesTo: Applies, typeKey?: string) {
   const { templates, responses } = await formsFor(tx, where, appliesTo, typeKey);
   const open = templates.filter((t) => t.required && !responses.some((r) => r.templateId === t.id && r.complete));
   if (open.length) throw new BadRequestException(`Fill in ${open.map((t) => `"${t.name}"`).join(" and ")} first`);
@@ -139,16 +149,18 @@ export async function saveResponse(
   companyId: string,
   userId: string,
   templateId: string,
-  target: { visitId: string; leadId: string } | { ticketId: string; leadId: string | null },
-  appliesTo: 'SURVEY' | 'SERVICE',
+  target: { visitId: string; leadId: string } | { ticketId: string; leadId: string | null } | { stepId: string; projectId: string; leadId: string | null },
+  appliesTo: Applies,
   typeKey: string | undefined,
   input: Record<string, unknown>,
 ) {
   const t = await tx.formTemplate.findUnique({ where: { id: templateId } });
-  if (!t || t.appliesTo !== appliesTo || (typeKey && t.typeKeys.length && !t.typeKeys.includes(typeKey))) throw new BadRequestException('This form is not used here');
+  if (!t || t.appliesTo !== appliesTo || !fitsHere(t, appliesTo, typeKey)) throw new BadRequestException('This form is not used here');
   const fields = t.fields as unknown as FormField[];
   const { answers, complete } = cleanAnswers(companyId, fields, input);
-  const unique = 'visitId' in target ? { visitId_templateId: { visitId: target.visitId, templateId } } : { ticketId_templateId: { ticketId: target.ticketId, templateId } };
+  const unique = 'visitId' in target ? { visitId_templateId: { visitId: target.visitId, templateId } }
+    : 'ticketId' in target ? { ticketId_templateId: { ticketId: target.ticketId, templateId } }
+    : { stepId_templateId: { stepId: target.stepId, templateId } };
   const existing = await tx.formResponse.findUnique({ where: unique });
   if (!existing && !t.active) throw new BadRequestException('This form is no longer used');
   const data = { name: t.name, fields: fields as object[], answers: answers as object, complete, filledById: userId };

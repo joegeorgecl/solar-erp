@@ -34,6 +34,8 @@ export interface Step {
   owner: Ref | null; ownerId: string | null; dueDate: string | null; plannedFor: string | null;
   status: 'PENDING' | 'DONE' | 'SKIPPED'; doneAt: string | null; doneBy: Ref | null; note: string | null; photos: string[];
   locked: boolean; late: boolean; waitingOn: string[]; canDo: boolean;
+  /** QC checklists on this step: how many there are, how many are complete, any started, and whether one is required */
+  checklists: { total: number; filled: number; started: number; required: boolean };
 }
 
 export interface Issue {

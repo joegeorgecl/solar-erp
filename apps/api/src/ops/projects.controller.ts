@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsObject, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { plain } from '../common/decimal';
 import { ownsKey } from '../common/files.controller';
@@ -11,6 +11,7 @@ import { leadScope } from '../sales/scope';
 import { createProject, ensureOpsDefaults, event, isLocked, paidTotal, PaymentStage, projectScope, settleStatus, syncTriggers, today } from './workflow';
 import { releaseProject } from '../inventory/stock';
 import { cancelPlannedAmcs } from '../amc/amc';
+import { assertRequiredForms, formsFor, saveResponse } from '../forms/forms';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -116,6 +117,10 @@ const STATUS: Record<string, Prisma.ProjectWhereInput> = {
 const person = { select: { id: true, name: true } } as const;
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
+class AnswersDto {
+  @IsObject() answers: Record<string, unknown>;
+}
+
 @RequireModule('operations')
 @Controller('ops')
 export class ProjectsController {
@@ -204,7 +209,7 @@ export class ProjectsController {
         include: {
           manager: person, region: { select: { id: true, name: true } }, template: { select: { id: true, name: true } },
           lead: { select: { id: true, code: true, name: true } },
-          steps: { orderBy: { sort: 'asc' }, include: { owner: person, doneBy: person } },
+          steps: { orderBy: { sort: 'asc' }, include: { owner: person, doneBy: person, forms: { select: { id: true, complete: true } } } },
           issues: { orderBy: [{ status: 'asc' }, { createdAt: 'desc' }], include: { raisedBy: person, assignedTo: person } },
           files: { orderBy: { createdAt: 'desc' }, include: { uploadedBy: person } },
           events: { orderBy: { createdAt: 'desc' }, take: 100, include: { user: person } },
@@ -224,12 +229,16 @@ export class ProjectsController {
         return { ...s, amount, dueBy, paid: paid + 1 >= dueBy };
       });
       const manage = auth.permissions.has('projects.manage');
+      const qc = await tx.formTemplate.findMany({ where: { appliesTo: 'QC', active: true }, select: { typeKeys: true, required: true } });
       return plain({
         ...p,
-        steps: p.steps.map((s) => {
+        steps: p.steps.map(({ forms, ...s }) => {
           const locked = isLocked(s, p.steps);
+          const lists = qc.filter((t) => t.typeKeys.includes(s.key));
           return {
-            ...s, locked, late: s.status === 'PENDING' && !!s.dueDate && s.dueDate < t0,
+            ...s, locked,
+            // QC checklists for this step: how many there are, how many are filled, and whether one must be done first
+            checklists: { total: lists.length, filled: forms.filter((x) => x.complete).length, required: lists.some((t) => t.required), started: forms.length }, late: s.status === 'PENDING' && !!s.dueDate && s.dueDate < t0,
             waitingOn: locked ? s.dependsOn.map((k) => p.steps.find((x) => x.key === k)).filter((x) => x && x.status === 'PENDING').map((x) => x!.name) : [],
             canDo: p.status === 'ACTIVE' && s.status === 'PENDING' && !locked && (manage || s.ownerId === auth.id) && !(s.paymentKey && p.value.toNumber() > 0),
           };
@@ -382,6 +391,7 @@ export class ProjectsController {
         throw new BadRequestException(`Waiting on: ${waiting.join(', ')}`);
       }
       for (const k of dto.photos ?? []) if (!ownsKey(auth.companyId, k)) throw new BadRequestException('Unknown photo');
+      await assertRequiredForms(tx, { stepId }, 'QC', s.key);
       await tx.projectStep.update({ where: { id: stepId }, data: { status: 'DONE', doneAt: new Date(), doneById: auth.id, note: dto.note?.trim() || null, photos: dto.photos ?? [] } });
       await event(tx, auth.companyId, id, auth.id, `${s.name}: done${dto.note?.trim() ? ` · ${dto.note.trim()}` : ''}`);
       // Tell the owners of steps that this one just unlocked.
@@ -393,6 +403,35 @@ export class ProjectsController {
       await syncTriggers(tx, auth.companyId, id, auth.id);
       return { ok: true };
     });
+  }
+
+  /** QC checklists for one step, and what has been filled. */
+  @Get('projects/:id/steps/:stepId/forms')
+  stepForms(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('stepId', ParseUUIDPipe) stepId: string) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const p = await this.find(tx, auth, id, true);
+      const s = await tx.projectStep.findFirst({ where: { id: stepId, projectId: id } });
+      if (!s) throw new NotFoundException('Step not found');
+      return { ...(await formsFor(tx, { stepId }, 'QC', s.key)), canFill: this.mayFill(auth, p, s) };
+    });
+  }
+
+  @Post('projects/:id/steps/:stepId/forms/:templateId')
+  fillStepForm(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('stepId', ParseUUIDPipe) stepId: string, @Param('templateId', ParseUUIDPipe) templateId: string, @Body() dto: AnswersDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const p = await this.find(tx, auth, id, true);
+      const s = await tx.projectStep.findFirst({ where: { id: stepId, projectId: id } });
+      if (!s) throw new NotFoundException('Step not found');
+      if (!this.mayFill(auth, p, s)) throw new ForbiddenException('You cannot fill in this checklist');
+      return saveResponse(tx, auth.companyId, auth.id, templateId, { stepId, projectId: id, leadId: p.leadId }, 'QC', s.key, dto.answers);
+    });
+  }
+
+  /** The person the step is given to while it is open; a project manager any time the project isn't cancelled. */
+  private mayFill(auth: AuthContext, p: { status: string }, s: { ownerId: string | null; status: string }) {
+    if (p.status === 'CANCELLED') return false;
+    if (auth.permissions.has('projects.manage')) return true;
+    return p.status === 'ACTIVE' && s.ownerId === auth.id && s.status === 'PENDING';
   }
 
   @Post('projects/:id/steps/:stepId/undo')

@@ -104,7 +104,7 @@ export class MaterialsController {
       const p2 = auth.permissions;
       const open = p.status === 'ACTIVE' || p.status === 'ON_HOLD';
       return plain({
-        project: { id: p.id, code: p.code, name: p.name, status: p.status, warehouseId: p.warehouseId, boqStatus: p.boqStatus, boqConfirmedAt: p.boqConfirmedAt },
+        project: { id: p.id, code: p.code, name: p.name, status: p.status, warehouseId: p.warehouseId, boqStatus: p.boqStatus, boqConfirmedAt: p.boqConfirmedAt, capacityKw: p.capacityKw, systemType: p.systemType },
         materials: rows, dispatches, returns, warehouses, suggest, gate,
         cost: rows.reduce((a, m) => a + num(m.qty) * num(m.item.avgCost), 0),
         can: {

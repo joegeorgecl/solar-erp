@@ -17,6 +17,7 @@ export const SERIES: { key: string; label: string; defaultPrefix: string }[] = [
   { key: 'dispatch', label: 'Dispatch notes', defaultPrefix: 'DC-' },
   { key: 'amc', label: 'AMC contracts', defaultPrefix: 'AMC-' },
   { key: 'ticket', label: 'Service tickets', defaultPrefix: 'TK-' },
+  { key: 'work_order', label: 'Work orders', defaultPrefix: 'WO-' },
 ];
 
 /**

@@ -7,6 +7,7 @@ import { get, post, put } from '../../lib/api';
 import { rupees } from '../../lib/ops';
 import { qty, useInvMeta, type Dispatch } from '../../lib/inv';
 import { DispatchCard, useDispatchRefresh } from './DispatchPage';
+import { kitQty, useKits } from './KitsPage';
 
 interface Material {
   id: string; itemId: string; qty: number; reserved: number; dispatched: number; returned: number; leftOnSite: number; note: string | null;
@@ -14,7 +15,7 @@ interface Material {
   free: number; short: number; onSite: number; packing: number;
 }
 interface Data {
-  project: { id: string; code: string; name: string; status: string; warehouseId: string | null; boqStatus: 'none' | 'draft' | 'confirmed'; boqConfirmedAt: string | null };
+  project: { id: string; code: string; name: string; status: string; warehouseId: string | null; boqStatus: 'none' | 'draft' | 'confirmed'; boqConfirmedAt: string | null; capacityKw: number | null; systemType: string | null };
   materials: Material[];
   dispatches: Dispatch[];
   returns: { id: string; qty: number; status: 'PENDING' | 'CHECKED'; usable: number | null; damaged: number | null; createdAt: string; item: { name: string; unit: string } }[];
@@ -139,11 +140,38 @@ function BoqModal({ data, onClose }: { data: Data; onClose: () => void }) {
     onSuccess: () => { refresh(); toast('ok', 'Material list saved'); onClose(); },
   });
   const set = (i: number, p: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...p } : l)));
+  const kits = useKits();
+  const [kitId, setKitId] = useState('');
+  const [kw, setKw] = useState(data.project.capacityKw ? String(data.project.capacityKw) : '');
+  const kit = kits.data?.find((k) => k.id === kitId);
+  const needsKw = !!kit?.lines.some((l) => l.perKw);
+  // Loading a kit sets the kit's quantity on items already listed and adds the rest.
+  const loadKit = () => {
+    if (!kit) return;
+    const next = lines.filter((l) => l.itemId);
+    for (const l of kit.lines) {
+      if (!l.item || l.item.status !== 'ACTIVE') continue;
+      const q = String(kitQty(l, l.item.unit, Number(kw) || 0));
+      const at = next.findIndex((x) => x.itemId === l.itemId);
+      if (at >= 0) next[at] = { ...next[at], qty: q };
+      else next.push({ itemId: l.itemId, qty: q, note: '' });
+    }
+    setLines(next.length ? next : [{ itemId: '', qty: '', note: '' }]);
+    toast('ok', `${kit.name} loaded. Check the quantities, then save.`);
+    setKitId('');
+  };
   const cost = lines.reduce((a, l) => a + (Number(l.qty) || 0) * (meta?.items.find((x) => x.id === l.itemId)?.avgCost ?? 0), 0);
   return (
     <Modal open wide title={`Material list: ${data.project.code}`} onClose={onClose}
       footer={<><span className="mr-auto self-center text-sm text-slate-500">Planned cost {rupees(cost)}</span><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!warehouseId || lines.some((l) => l.itemId && !(Number(l.qty) > 0))} onClick={() => save.mutate()}>Save list</Button></>}>
       {data.project.boqStatus === 'confirmed' && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">The list is confirmed: more of an item reserves more free stock; less releases what is held. Packed or sent quantities can't be reduced.</p>}
+      {!!kits.data?.filter((k) => k.active).length && (
+        <div className="flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 p-3">
+          <div className="min-w-48 flex-1"><Field label="Load a kit"><Select value={kitId} onChange={(e) => setKitId(e.target.value)}><option value="">Pick a kit</option>{kits.data.filter((k) => k.active).map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</Select></Field></div>
+          {needsKw && <div className="w-28"><Field label="System kW"><Input inputMode="decimal" value={kw} onChange={(e) => setKw(e.target.value)} /></Field></div>}
+          <Button variant="secondary" disabled={!kit || (needsKw && !(Number(kw) > 0))} onClick={loadKit}>Load</Button>
+        </div>
+      )}
       <Field label="Draw from"><Select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} disabled={data.materials.some((m) => m.dispatched > 0 || m.packing > 0)}>{data.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></Field>
       <table className="w-full text-sm">
         <thead className="text-xs text-slate-500"><tr><th className="pb-2 text-left font-medium">Item</th><th className="w-28 pb-2 text-left font-medium">Qty</th><th className="pb-2 text-left font-medium">Note</th><th className="w-10" /></tr></thead>

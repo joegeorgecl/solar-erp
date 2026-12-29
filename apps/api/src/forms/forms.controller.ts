@@ -5,7 +5,7 @@ import { audit } from '../company/helpers';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { cleanFields } from './forms';
 
-const APPLIES = ['SURVEY', 'SERVICE'] as const;
+const APPLIES = ['SURVEY', 'SERVICE', 'QC'] as const;
 type Applies = (typeof APPLIES)[number];
 
 class TemplateDto {
@@ -102,7 +102,7 @@ export class FormsController {
   }
 
   private mayManage(auth: AuthContext, appliesTo: Applies) {
-    const perm = appliesTo === 'SURVEY' ? 'sales.settings' : 'amc.manage';
+    const perm = appliesTo === 'SURVEY' ? 'sales.settings' : appliesTo === 'SERVICE' ? 'amc.manage' : 'ops.settings';
     if (!auth.permissions.has(perm)) throw new ForbiddenException('You cannot change these forms');
   }
 
@@ -112,9 +112,15 @@ export class FormsController {
     return t;
   }
 
-  /** Service forms can be limited to some ticket types; survey forms have none. */
+  /** Service forms can be limited to some ticket types; QC checklists name the workflow steps they belong to. */
   private async typeKeys(tx: Tx, appliesTo: Applies, keys?: string[]) {
+    if (appliesTo === 'QC' && !keys?.length) throw new BadRequestException('Pick the project steps this checklist is for');
     if (appliesTo === 'SURVEY' || !keys?.length) return [];
+    if (appliesTo === 'QC') {
+      const known = new Set((await tx.workflowTemplate.findMany({ select: { steps: true } })).flatMap((w) => (w.steps as { key: string }[]).map((s) => s.key)));
+      if (keys.some((k) => !known.has(k))) throw new BadRequestException('Unknown project step');
+      return [...new Set(keys)];
+    }
     const known = await tx.serviceType.findMany({ where: { kind: 'type', key: { in: keys } }, select: { key: true } });
     if (known.length !== new Set(keys).size) throw new BadRequestException('Unknown ticket type');
     return [...new Set(keys)];

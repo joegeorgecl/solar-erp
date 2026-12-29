@@ -18,7 +18,7 @@ export type Answers = Record<string, unknown>;
 export interface FormTemplate {
   id: string;
   name: string;
-  appliesTo: 'SURVEY' | 'SERVICE';
+  appliesTo: 'SURVEY' | 'SERVICE' | 'QC';
   typeKeys: string[];
   required: boolean;
   active: boolean;

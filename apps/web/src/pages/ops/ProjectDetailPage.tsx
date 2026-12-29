@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react';
+import { FormsPanel } from '../../components/forms';
+import { ProjectWorkOrders } from './WorkOrders';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowLeft, Camera, Check, CheckCircle2, Circle, CircleSlash, FileText, Lock, MapPin, MessageSquarePlus, Paperclip, Pause, Pencil, Phone, Play, Plus, RotateCcw, Trash2, X, XCircle,
+  AlertTriangle, ArrowLeft, Camera, Check, ClipboardCheck, CheckCircle2, Circle, CircleSlash, FileText, Lock, MapPin, MessageSquarePlus, Paperclip, Pause, Pencil, Phone, Play, Plus, RotateCcw, Trash2, X, XCircle,
 } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, Select, Spinner, cx, fmtDate, useToast } from '../../components/ui';
 import { Photo } from '../../components/field';
@@ -15,7 +17,7 @@ import {
   dateInput, PAY_MODES, PROJECT_STATUS, rupees, shortDate, todayKey, TRACK_LABEL, useOpsMeta, type Issue, type Payment, type Project, type Step, type Track,
 } from '../../lib/ops';
 
-type Tab = 'progress' | 'overview' | 'materials' | 'service' | 'payments' | 'issues' | 'documents' | 'history';
+type Tab = 'progress' | 'overview' | 'materials' | 'work' | 'service' | 'payments' | 'issues' | 'documents' | 'history';
 
 /** Photos for steps and issues: shrunk in the browser, stored as project files. */
 export async function uploadProjectPhoto(file: File) {
@@ -56,7 +58,7 @@ export default function ProjectDetailPage() {
   const done = p.steps.filter((s) => s.status !== 'PENDING').length;
   const openIssues = p.issues.filter((i) => i.status === 'OPEN').length;
   const pendingPay = p.payments.filter((x) => x.status === 'PENDING').length;
-  const TABS: [Tab, string, number?][] = [['progress', 'Progress'], ['overview', 'Overview'], ...(invOn ? [['materials', 'Materials'] as [Tab, string]] : []), ['payments', 'Payments', pendingPay], ['issues', 'Issues', openIssues], ['documents', 'Documents'], ...(amcOn ? [['service', 'Service'] as [Tab, string]] : []), ['history', 'History']];
+  const TABS: [Tab, string, number?][] = [['progress', 'Progress'], ['overview', 'Overview'], ...(invOn ? [['materials', 'Materials'] as [Tab, string]] : []), ['work', 'Work orders'], ['payments', 'Payments', pendingPay], ['issues', 'Issues', openIssues], ['documents', 'Documents'], ...(amcOn ? [['service', 'Service'] as [Tab, string]] : []), ['history', 'History']];
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
@@ -111,6 +113,7 @@ export default function ProjectDetailPage() {
       {tab === 'overview' && <Overview p={p} />}
       {tab === 'materials' && invOn && <MaterialsTab projectId={p.id} />}
       {tab === 'service' && amcOn && <ServiceTab project={p} />}
+      {tab === 'work' && <ProjectWorkOrders projectId={p.id} canManage={p.can.manage} open={p.status === 'ACTIVE' || p.status === 'ON_HOLD'} />}
       {tab === 'payments' && <Payments p={p} />}
       {tab === 'issues' && <Issues p={p} onRaise={() => setDialog('issue')} />}
       {tab === 'documents' && <Documents p={p} />}
@@ -170,6 +173,9 @@ function Progress({ p }: { p: Project }) {
 
 function StepCard({ s, p, onDo, onEdit, onSkip, onUndo }: { s: Step; p: Project; onDo: () => void; onEdit: () => void; onSkip: () => void; onUndo: () => void }) {
   const manage = p.can.manage && p.status !== 'CANCELLED';
+  const [checking, setChecking] = useState(false);
+  const qc = s.checklists;
+  const showQc = qc.total > 0 || qc.started > 0;
   const Icon = s.status === 'DONE' ? CheckCircle2 : s.status === 'SKIPPED' ? CircleSlash : s.locked ? Lock : Circle;
   return (
     <li className={cx('rounded-xl border bg-white p-3', s.status !== 'PENDING' ? 'border-slate-200 bg-slate-50/60' : s.late ? 'border-red-200' : s.locked ? 'border-slate-200' : 'border-brand-200')}>
@@ -180,6 +186,12 @@ function StepCard({ s, p, onDo, onEdit, onSkip, onUndo }: { s: Step; p: Project;
             <span className={cx('font-medium', s.status !== 'PENDING' && 'text-slate-600', s.status === 'SKIPPED' && 'line-through')}>{s.name}</span>
             {s.paymentKey && <Badge color="gray">payment</Badge>}
             {s.late && <Badge color="red">late</Badge>}
+            {showQc && (
+              <button onClick={() => setChecking(true)} className={cx('inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
+                qc.filled >= qc.total && qc.total > 0 ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' : qc.required && s.status === 'PENDING' ? 'bg-amber-50 text-amber-800 ring-amber-600/20' : 'bg-slate-100 text-slate-700 ring-slate-300')}>
+                <ClipboardCheck className="size-3.5" /> QC {qc.filled}/{qc.total}
+              </button>
+            )}
           </div>
           <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-slate-500">
             {s.status === 'PENDING' ? (
@@ -200,6 +212,11 @@ function StepCard({ s, p, onDo, onEdit, onSkip, onUndo }: { s: Step; p: Project;
           {s.canDo && <Button onClick={onDo}><Check className="size-4" /> Done</Button>}
           {manage && s.status === 'PENDING' && <button title="Change who, due or planned date" onClick={onEdit} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Pencil className="size-4" /></button>}
           {manage && s.status === 'PENDING' && p.status === 'ACTIVE' && <button title="Skip this step" onClick={onSkip} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><CircleSlash className="size-4" /></button>}
+          {checking && (
+            <Modal open wide title={`QC checklists: ${s.name}`} onClose={() => setChecking(false)} footer={<Button variant="secondary" onClick={() => setChecking(false)}>Close</Button>}>
+              <FormsPanel base={`/ops/projects/${p.id}/steps/${s.id}`} emptyText="No checklist is set up for this step." />
+            </Modal>
+          )}
           {manage && s.status !== 'PENDING' && <button title="Reopen this step" onClick={onUndo} className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><RotateCcw className="size-4" /></button>}
         </div>
       </div>
@@ -228,6 +245,7 @@ export function StepDoneModal({ projectId, step, onClose }: { projectId: string;
   return (
     <Modal open title={`Done: ${step.name}`} onClose={onClose}
       footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={busy > 0} onClick={() => save.mutate()}>Mark done</Button></>}>
+      <FormsPanel base={`/ops/projects/${projectId}/steps/${step.id}`} title="QC checklists" />
       <Field label="Note (optional)"><textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" placeholder="What was done, serial numbers, anything to remember" /></Field>
       <div>
         <div className="mb-1.5 text-sm font-medium text-slate-700">Photos</div>
