@@ -108,7 +108,7 @@ export class WorkOrdersController {
       const w = await this.load(tx, auth, id, {
         project: {
           select: {
-            id: true, code: true, name: true, phone: true, address: true, city: true, pincode: true, siteLat: true, siteLng: true, capacityKw: true, systemType: true,
+            id: true, code: true, name: true, phone: true, address: true, city: true, pincode: true, siteLat: true, siteLng: true, locationLink: true, capacityKw: true, systemType: true,
             manager: person, steps: { select: { key: true, name: true, status: true }, orderBy: { sort: 'asc' } },
           },
         },

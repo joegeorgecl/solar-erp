@@ -10,11 +10,12 @@ import {
 } from '../../lib/sales';
 import CustomFieldInput, { toFormValue } from './CustomFieldInput';
 import { ConsumerNumberField, consumerDigits } from '../../components/kseb';
+import { locationText, readLocation, SiteLocationInput, type SiteLocation } from '../../components/location';
 
 type Form = {
   name: string; dial: string; phone: string; altPhone: string; email: string; sourceId: string; intent: Intent;
   segment: string; systemType: string; capacityKw: string; roofType: string; panelProductId: string; inverterProductId: string;
-  city: string; regionId: string; address: string; pincode: string; consumerNumber: string; state: string; district: string;
+  city: string; regionId: string; address: string; pincode: string; consumerNumber: string; state: string; district: string; location: string;
   monthlyBill: string; monthlyUnits: string; subsidy: string; loanNeeded: '' | 'yes' | 'no'; estimatedValue: string; requirement: string; gstCategory: string; gstin: string;
   assignedToId: string; telecallerId: string; managerId: string; remark: string; nextFollowUpAt: string;
 };
@@ -43,7 +44,7 @@ const fromLead = (l?: Lead): Form => ({
   segment: l ? s(l.segment) : 'Residential', systemType: l ? s(l.systemType) : 'On-grid', capacityKw: s(l?.capacityKw), roofType: s(l?.roofType),
   panelProductId: s(l?.panelProductId), inverterProductId: s(l?.inverterProductId),
   city: s(l?.city), regionId: s(l?.regionId), address: s(l?.address), pincode: s(l?.pincode), consumerNumber: s(l?.consumerNumber),
-  state: l ? s(l.state) : 'Kerala', district: s(l?.district),
+  state: l ? s(l.state) : 'Kerala', district: s(l?.district), location: locationText(l as Partial<SiteLocation> | undefined),
   monthlyBill: s(l?.monthlyBill), monthlyUnits: s(l?.monthlyUnits), subsidy: s(l?.subsidy), loanNeeded: l?.loanNeeded == null ? '' : l.loanNeeded ? 'yes' : 'no',
   estimatedValue: s(l?.estimatedValue), requirement: s(l?.requirement), gstCategory: s(l?.gstCategory), gstin: s(l?.gstin),
   assignedToId: 'auto', telecallerId: '', managerId: '', remark: '', nextFollowUpAt: toLocalInput(l?.nextFollowUpAt ?? null),
@@ -86,6 +87,9 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
         estimatedValue: n(form.estimatedValue), requirement: opt(form.requirement), gstCategory: form.gstCategory || null, gstin: opt(form.gstin),
         nextFollowUpAt: fromLocalInput(form.nextFollowUpAt),
       };
+      // Sent only when changed, so a point pinned at a visit check-in is not wiped by an unrelated edit.
+      const loc = readLocation(form.location);
+      if (typeof loc !== 'string' && form.location.trim() !== locationText(lead as Partial<SiteLocation> | undefined).trim()) Object.assign(body, loc);
       if (fields.length) {
         body.custom = Object.fromEntries(fields.map((f) => {
           const v = custom[f.key];
@@ -118,6 +122,7 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
     }
     if (i === 1 && form.capacityKw && !(Number(form.capacityKw) > 0)) return 'Capacity should be a number of kW, like 3';
     if (i === 1 && form.consumerNumber.trim() && !/^\d{6,16}$/.test(consumerDigits(form.consumerNumber))) return 'The KSEB consumer number should be 6 to 16 digits';
+    if (i === 1 && typeof readLocation(form.location) === 'string') return readLocation(form.location) as string;
     if (i === 2 && form.gstin && !/^[0-9]{2}[A-Z0-9]{13}$/i.test(form.gstin.trim())) return 'GSTIN should be 15 letters and digits';
     return '';
   }
@@ -268,6 +273,9 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
                   <Field label="District"><Input list="lead-districts" value={form.district} onChange={set('district')} /></Field>
                   <Field label="State"><Input list="lead-states" value={form.state} onChange={set('state')} /></Field>
                 </div>
+                <Field label="Site location" hint="Saved with the lead and passed to the project, so field staff, the service team and AMC can open it on a map.">
+                  <SiteLocationInput value={form.location} onChange={(v) => { setStepError(''); setForm({ ...form, location: v }); }} />
+                </Field>
                 <datalist id="lead-states">{INDIAN_STATES.map((x) => <option key={x} value={x} />)}</datalist>
                 <datalist id="lead-districts">{KERALA_DISTRICTS.map((x) => <option key={x} value={x} />)}</datalist>
               </>

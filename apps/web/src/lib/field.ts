@@ -97,8 +97,9 @@ export function useMyVisits(enabled = true) {
   return useQuery({ queryKey: ['my-visits'], queryFn: () => get<MyDay>('/sales/visits/my-day'), enabled });
 }
 
-/** Google Maps directions to the site (pinned point if known, else the address). */
-export function directionsLink(l: { siteLat: number | null; siteLng: number | null; address: string | null; city: string | null; name: string }) {
+/** Google Maps directions to the site (pinned point if known, else the pasted Maps link, else the address). */
+export function directionsLink(l: { siteLat: number | null; siteLng: number | null; locationLink?: string | null; address: string | null; city: string | null; name: string }) {
+  if (l.siteLat == null && l.locationLink) return l.locationLink;
   const dest = l.siteLat != null ? `${l.siteLat},${l.siteLng}` : [l.address, l.city].filter(Boolean).join(', ') || l.name;
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`;
 }

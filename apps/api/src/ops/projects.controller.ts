@@ -310,7 +310,7 @@ export class ProjectsController {
         if (!lead) throw new BadRequestException('Lead not found');
         if (lead.project) throw new BadRequestException(`This lead already has project ${lead.project.code}`);
         const quote = await tx.quote.findFirst({ where: { leadId: lead.id, status: 'ACCEPTED' }, orderBy: { decidedAt: 'desc' } });
-        extra = { quoteId: quote?.id ?? null, siteLat: lead.siteLat, siteLng: lead.siteLng, state: lead.state, district: lead.district, roofType: lead.roofType, consumerNumber: lead.consumerNumber };
+        extra = { quoteId: quote?.id ?? null, siteLat: lead.siteLat, siteLng: lead.siteLng, locationLink: lead.locationLink, state: lead.state, district: lead.district, roofType: lead.roofType, consumerNumber: lead.consumerNumber };
       }
       if (dto.managerId) await this.checkUser(tx, dto.managerId);
       const p = await createProject(tx, { companyId: auth.companyId, actorId: auth.id, tz: auth.timezone }, { ...dto, ...extra });
@@ -584,7 +584,7 @@ export class ProjectsController {
       const t0 = today(auth.timezone);
       const steps = await tx.projectStep.findMany({
         where: { ownerId: auth.id, status: 'PENDING', project: { status: 'ACTIVE' } },
-        include: { project: { select: { id: true, code: true, name: true, phone: true, address: true, city: true, siteLat: true, siteLng: true, steps: { select: { key: true, status: true, name: true } } } } },
+        include: { project: { select: { id: true, code: true, name: true, phone: true, address: true, city: true, siteLat: true, siteLng: true, locationLink: true, steps: { select: { key: true, status: true, name: true } } } } },
         orderBy: [{ plannedFor: { sort: 'asc', nulls: 'last' } }, { dueDate: { sort: 'asc', nulls: 'last' } }],
         take: 200,
       });

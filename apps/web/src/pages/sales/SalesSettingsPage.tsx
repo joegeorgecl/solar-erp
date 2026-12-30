@@ -366,11 +366,20 @@ function QuoteSettings() {
   );
 }
 
+type ClosureForm = { closureApproval: boolean; closureDocs: string[]; optionalDocs: string[]; docFiles: Record<string, number> };
+
+/** The checklist a new company starts with (same as the server's). */
+const STANDARD_DOCS = {
+  closureDocs: ['Aadhaar card front', 'Aadhaar card back', 'PAN card', 'Latest electricity bill', 'Bank passbook or cancelled cheque', 'Land tax copy', 'Geotagged property photo'],
+  optionalDocs: ['PAN card', 'Bank passbook or cancelled cheque', 'Land tax copy', 'Geotagged property photo'],
+  docFiles: { 'Latest electricity bill': 2 },
+};
+
 function ClosingSettings() {
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<{ closureApproval: boolean; closureDocs: string[]; optionalDocs: string[] }>('/sales/closure-settings') });
-  const [form, setForm] = useState<{ closureApproval: boolean; closureDocs: string[]; optionalDocs: string[] } | null>(null);
+  const q = useQuery({ queryKey: ['closure-settings'], queryFn: () => get<ClosureForm>('/sales/closure-settings') });
+  const [form, setForm] = useState<ClosureForm | null>(null);
   const [adding, setAdding] = useState('');
   const save = useMutation({
     mutationFn: () => patch('/sales/closure-settings', form!),
@@ -390,12 +399,18 @@ function ClosingSettings() {
       </label>
       <div>
         <div className="text-sm font-medium">Document checklist</div>
-        <p className="mb-2 text-sm text-slate-500">Shown on every lead under Tools → Documents. An order can't be closed until the required ones are uploaded.</p>
+        <p className="mb-2 text-sm text-slate-500">Shown on every lead under Tools → Documents. An order can't be closed until the required ones are uploaded. Pick "2 files" for papers collected as two photos, such as the electricity bill.</p>
         <div className="mb-2 max-w-xl divide-y divide-slate-100 rounded-lg border border-slate-200">
           {f.closureDocs.map((d, i) => (
             <div key={d} className="flex items-center gap-3 px-3 py-2 text-sm">
               <span className="w-5 text-slate-400">{i + 1}</span>
               <span className="flex-1">{d}</span>
+              <label className="flex items-center gap-1.5 text-slate-600">
+                <Select aria-label={`Files for ${d}`} className="w-auto py-1" value={String(f.docFiles?.[d] ?? 1)}
+                  onChange={(e) => setForm({ ...f, docFiles: { ...f.docFiles, [d]: Number(e.target.value) } })}>
+                  {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n === 1 ? '1 file' : `${n} files`}</option>)}
+                </Select>
+              </label>
               <label className="flex items-center gap-1.5 text-slate-600">
                 <input type="checkbox" className="accent-brand-600" checked={!f.optionalDocs.includes(d)}
                   onChange={(e) => setForm({ ...f, optionalDocs: e.target.checked ? f.optionalDocs.filter((x) => x !== d) : [...f.optionalDocs, d] })} /> Required
@@ -403,7 +418,7 @@ function ClosingSettings() {
               <button aria-label={`Remove ${d}`} onClick={() => setForm({ ...f, closureDocs: f.closureDocs.filter((x) => x !== d), optionalDocs: f.optionalDocs.filter((x) => x !== d) })} className="rounded px-1.5 text-slate-500 hover:bg-slate-100 hover:text-red-600">×</button>
             </div>
           ))}
-          {!f.closureDocs.length && <div className="px-3 py-2 text-sm text-slate-400">None yet. Common ones: Aadhaar card front, Aadhaar card back, PAN card, Latest electricity bill, Bank passbook or cancelled cheque, Land tax copy, Geotagged property photo.</div>}
+          {!f.closureDocs.length && <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm text-slate-400">None yet.<Button variant="secondary" onClick={() => setForm({ ...f, ...STANDARD_DOCS })}>Use the standard list</Button></div>}
         </div>
         <div className="flex max-w-md gap-2">
           <Input value={adding} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="e.g. Purchase order, Advance receipt, Aadhaar copy" />

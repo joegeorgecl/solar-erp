@@ -5,7 +5,7 @@ import { fromLocalInput, type Task } from '../../lib/sales';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle, ArrowLeft, Camera, Check, ClipboardCheck, CheckCircle2, Circle, CircleSlash, FileText, Lock, MapPin, MessageSquarePlus, Paperclip, Pause, Pencil, Phone, Play, Plus, RotateCcw, Trash2, X, XCircle,
+  AlertTriangle, ArrowLeft, Camera, Check, ClipboardCheck, CheckCircle2, Circle, CircleSlash, FileText, Lock, MapPin, MessageSquarePlus, Paperclip, Pause, Pencil, Phone, Play, Plus, RotateCcw, Trash2, Share2, X, XCircle,
 } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, Select, Spinner, cx, fmtDate, useToast } from '../../components/ui';
 import { Photo } from '../../components/field';
@@ -13,7 +13,8 @@ import { del, get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
 import MaterialsTab from '../inv/MaterialsTab';
 import ServiceTab from '../amc/ServiceTab';
-import { mapLink, openFile, shrinkPhoto, uploadDocument } from '../../lib/field';
+import { openFile, shrinkPhoto, uploadDocument } from '../../lib/field';
+import { siteMapUrl } from '../../components/location';
 import {
   dateInput, INDIAN_STATES, INSTALLATION_TYPES, KERALA_DISTRICTS, LOAN_STATUS, PAY_MODES, PROJECT_STATUS, ROOF_TYPES, rupees, shortDate, todayKey, TRACK_LABEL, useOpsMeta, yesNo,
   type Issue, type Payment, type Project, type Step, type Track,
@@ -83,7 +84,8 @@ export default function ProjectDetailPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <a href={`tel:${p.phone}`}><Button variant="secondary"><Phone className="size-4" /> Call</Button></a>
-          {p.siteLat != null && p.siteLng != null && <a href={mapLink(p.siteLat, p.siteLng)} target="_blank" rel="noreferrer"><Button variant="secondary"><MapPin className="size-4" /> Map</Button></a>}
+          {siteMapUrl(p) && <a href={siteMapUrl(p)!} target="_blank" rel="noreferrer"><Button variant="secondary"><MapPin className="size-4" /> Map</Button></a>}
+          {siteMapUrl(p) && <a href={`https://wa.me/?text=${encodeURIComponent(`${p.name} (${p.code})\nPhone: ${p.phone}${p.address ? `\nAddress: ${[p.address, p.city].filter(Boolean).join(', ')}` : ''}\nLocation: ${siteMapUrl(p)}`)}`} target="_blank" rel="noreferrer"><Button variant="secondary"><Share2 className="size-4" /> Share location</Button></a>}
           {p.status !== 'CANCELLED' && <Button variant="secondary" onClick={() => setDialog('issue')}><AlertTriangle className="size-4" /> Flag issue</Button>}
           {p.can.manage && (
             <>

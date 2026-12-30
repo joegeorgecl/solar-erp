@@ -18,6 +18,7 @@ import { assertCanMoveTo } from './closing';
 import { leadScope } from './scope';
 import { calculateFields } from '../common/formula';
 import { ownsKey } from '../common/files.controller';
+import { docLabel, MAX_FILES_PER_DOC } from './doc-checklist';
 
 export const GST_CATEGORIES = [
   'Registered Regular', 'Registered Composition', 'Unregistered', 'Consumer', 'SEZ', 'Overseas', 'Deemed Export', 'UIN Holders', 'Tax Deductor', 'Tax Collector', 'Input Service Distributor',
@@ -57,6 +58,10 @@ class LeadFields {
   @IsOptional() @nullable() @IsIn(GST_CATEGORIES) gstCategory?: string | null;
   /** KSEB consumer number; the section is looked up from digits 3-6. */
   @IsOptional() @nullable() @IsString() @MaxLength(30) consumerNumber?: string | null;
+  // Where the site is: a point (typed, from a Maps link or the phone's GPS) and/or the Maps link as pasted.
+  @IsOptional() @nullable() @IsNumber() @Min(-90) @Max(90) siteLat?: number | null;
+  @IsOptional() @nullable() @IsNumber() @Min(-180) @Max(180) siteLng?: number | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(500) @Matches(/^https?:\/\/\S+$/, { message: 'Location link must start with http:// or https://' }) locationLink?: string | null;
   @IsOptional() @nullable() @Matches(/^[0-9]{2}[A-Z0-9]{13}$/i, { message: 'GSTIN should be 15 letters and digits, like 32ABCDE1234F1Z5' }) gstin?: string | null;
 }
 
@@ -64,6 +69,8 @@ class DocumentDto {
   @IsString() @MinLength(1) @MaxLength(120) name: string;
   @IsString() @MaxLength(200) key: string;
   @IsOptional() @IsString() @MaxLength(200) fileName?: string;
+  /** Which file of a paper that needs several (1 = first). */
+  @IsOptional() @IsInt() @Min(1) @Max(MAX_FILES_PER_DOC) part?: number;
 }
 
 class UpdateLeadDto extends LeadFields {
@@ -214,7 +221,7 @@ export class LeadsController {
         project: { select: { id: true, code: true, status: true } },
         panelProduct: productPick,
         inverterProduct: productPick,
-        documents: { orderBy: { createdAt: 'asc' }, select: { id: true, name: true, key: true, fileName: true, createdAt: true, uploadedBy: { select: { id: true, name: true } } } },
+        documents: { orderBy: [{ createdAt: 'asc' }, { part: 'asc' }], select: { id: true, name: true, part: true, key: true, fileName: true, createdAt: true, uploadedBy: { select: { id: true, name: true } } } },
         visits: { orderBy: { scheduledAt: 'desc' }, take: 50, select: { id: true, purpose: true, status: true, scheduledAt: true, checkInAt: true, checkOutAt: true, checkInDistance: true, outcome: true, photos: true, assignedTo: { select: { id: true, name: true } } } },
       });
       // Other leads with the same phone, so duplicates are easy to spot.
@@ -411,13 +418,14 @@ export class LeadsController {
       await this.findVisible(tx, auth, id);
       if (!ownsKey(auth.companyId, dto.key) || !dto.key.includes('/closure/')) throw new BadRequestException('Unknown file');
       const name = dto.name.trim();
+      const part = dto.part ?? 1;
       const data = { key: dto.key, fileName: dto.fileName?.trim() || null, uploadedById: auth.id, createdAt: new Date() };
       const doc = await tx.leadDocument.upsert({
-        where: { leadId_name: { leadId: id, name } },
-        create: { companyId: auth.companyId, leadId: id, name, ...data },
+        where: { leadId_name_part: { leadId: id, name, part } },
+        create: { companyId: auth.companyId, leadId: id, name, part, ...data },
         update: data,
       });
-      await this.log(tx, auth, id, 'EDIT', { data: { fields: [`document: ${name}`] } });
+      await this.log(tx, auth, id, 'EDIT', { data: { fields: [`document: ${docLabel({ name, part })}`] } });
       return doc;
     });
   }
@@ -431,7 +439,7 @@ export class LeadsController {
       const doc = await tx.leadDocument.findFirst({ where: { id: docId, leadId: id } });
       if (!doc) throw new NotFoundException('Document not found');
       await tx.leadDocument.delete({ where: { id: docId } });
-      await this.log(tx, auth, id, 'EDIT', { data: { fields: [`removed document: ${doc.name}`] } });
+      await this.log(tx, auth, id, 'EDIT', { data: { fields: [`removed document: ${docLabel(doc)}`] } });
       return { ok: true };
     });
   }
@@ -591,6 +599,9 @@ export class LeadsController {
     }
     if (data.email) data.email = String(data.email).toLowerCase();
     if (data.gstin) data.gstin = String(data.gstin).toUpperCase();
+    if (('siteLat' in data || 'siteLng' in data) && (!('siteLat' in data && 'siteLng' in data) || (data.siteLat == null) !== (data.siteLng == null))) {
+      throw new BadRequestException('Give both latitude and longitude of the site, or neither');
+    }
     if ('consumerNumber' in data) {
       const c = cleanConsumerNumber(data.consumerNumber);
       data.consumerNumber = c?.consumerNumber ?? null;

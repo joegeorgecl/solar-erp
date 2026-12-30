@@ -71,7 +71,7 @@ class VisitQuery {
 }
 
 export const visitInclude = {
-  lead: { select: { id: true, code: true, name: true, phone: true, email: true, address: true, city: true, intent: true, siteLat: true, siteLng: true, stageId: true, consumerNumber: true, sectionCode: true } },
+  lead: { select: { id: true, code: true, name: true, phone: true, email: true, address: true, city: true, intent: true, siteLat: true, siteLng: true, locationLink: true, stageId: true, consumerNumber: true, sectionCode: true } },
   assignedTo: { select: { id: true, name: true, phone: true } },
   createdBy: { select: { id: true, name: true } },
 } satisfies Prisma.VisitInclude;

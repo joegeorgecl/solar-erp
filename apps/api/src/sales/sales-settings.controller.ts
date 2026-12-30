@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ensureSalesDefaults } from './defaults';
 import { leadFields } from './custom-fields';
 import { leadScope } from './scope';
+import { checklistOf } from './doc-checklist';
 
 const COLORS = ['slate', 'blue', 'cyan', 'indigo', 'violet', 'amber', 'green', 'red'];
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -89,11 +90,11 @@ export class SalesSettingsController {
         leadFields(tx),
         tx.product.findMany({ where: { kind: 'PANEL', active: true }, orderBy: [{ brand: 'asc' }, { name: 'asc' }], ...product }),
         tx.product.findMany({ where: { kind: 'INVERTER', active: true }, orderBy: [{ brand: 'asc' }, { capacityKw: 'asc' }, { name: 'asc' }], ...product }),
-        tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureDocs: true, optionalDocs: true } }),
+        tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureDocs: true, optionalDocs: true, docFiles: true } }),
       ]);
       return plain({
         stages, sources, regions, users, fields: fields.filter((f) => f.active), panels, inverters,
-        documents: company.closureDocs.map((name) => ({ name, required: !company.optionalDocs.includes(name) })),
+        documents: checklistOf(company),
         gstCategories: GST_CATEGORIES,
         formulaVariables: FORMULA_VARIABLES,
       });

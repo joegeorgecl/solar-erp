@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { Quote } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { plain } from '../common/decimal';
 import { ownsKey } from '../common/files.controller';
@@ -10,10 +10,13 @@ import { PrismaService, Tx } from '../prisma/prisma.service';
 import { leadScope } from './scope';
 import { createProject } from '../ops/workflow';
 import { nextCode } from '../common/numbering';
+import { checklistOf, cleanDocFiles, docLabel, MAX_FILES_PER_DOC, missingDocs } from './doc-checklist';
 
 class DocDto {
   @IsString() @MinLength(1) @MaxLength(120) name: string;
   @IsString() @MaxLength(200) key: string;
+  /** Which file of a paper that needs several (1 = first). */
+  @IsOptional() @IsInt() @Min(1) @Max(MAX_FILES_PER_DOC) part?: number;
 }
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -39,6 +42,8 @@ class ClosureSettingsDto {
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(120, { each: true }) closureDocs?: string[];
   /** Names from closureDocs that may be left out. */
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(120, { each: true }) optionalDocs?: string[];
+  /** { name: number of files } for papers that need more than one file. */
+  @IsOptional() @IsObject() docFiles?: Record<string, unknown>;
 }
 
 const inr = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
@@ -85,7 +90,7 @@ export async function handOver(tx: Tx, companyId: string, actorId: string, leadI
   try {
     const p = await createProject(tx, { companyId, actorId, tz: company.timezone }, {
       leadId, quoteId: quote?.id ?? null, name: lead.name, phone: lead.phone, email: lead.email, address: lead.address, city: lead.city, pincode: lead.pincode, regionId: lead.regionId,
-      siteLat: lead.siteLat, siteLng: lead.siteLng, state: lead.state, district: lead.district, roofType: lead.roofType, consumerNumber: lead.consumerNumber, segment: lead.segment, capacityKw: quote?.capacityKw?.toNumber() ?? lead.wonKw?.toNumber() ?? null,
+      siteLat: lead.siteLat, siteLng: lead.siteLng, locationLink: lead.locationLink, state: lead.state, district: lead.district, roofType: lead.roofType, consumerNumber: lead.consumerNumber, segment: lead.segment, capacityKw: quote?.capacityKw?.toNumber() ?? lead.wonKw?.toNumber() ?? null,
       systemType: quote?.items.find((i) => i.product?.systemType)?.product?.systemType ?? null,
       value: quote?.total.toNumber() ?? lead.estimatedValue ?? 0,
       closure,
@@ -105,22 +110,26 @@ export class OrdersController {
   @Get('closure-settings')
   settings(@Auth() auth: AuthContext) {
     return this.prisma.tenant(auth.companyId, (tx) =>
-      tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true, optionalDocs: true } }),
+      tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true, optionalDocs: true, docFiles: true } }),
     );
   }
 
   /** companies is read-only for the app role, so this write uses the owner connection, scoped to the caller's company. */
   @Patch('closure-settings')
   @RequirePermissions('sales.settings')
-  updateSettings(@Auth() auth: AuthContext, @Body() dto: ClosureSettingsDto) {
+  async updateSettings(@Auth() auth: AuthContext, @Body() dto: ClosureSettingsDto) {
+    const closureDocs = dto.closureDocs && [...new Set(dto.closureDocs.map((d) => d.trim()).filter(Boolean))];
+    let names = closureDocs;
+    if (!names && dto.docFiles) names = (await this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureDocs: true } })).closureDocs;
     return this.prisma.admin.company.update({
       where: { id: auth.companyId },
       data: {
         closureApproval: dto.closureApproval,
-        closureDocs: dto.closureDocs && [...new Set(dto.closureDocs.map((d) => d.trim()).filter(Boolean))],
+        closureDocs,
         optionalDocs: dto.optionalDocs && [...new Set(dto.optionalDocs.map((d) => d.trim()).filter(Boolean))],
+        docFiles: cleanDocFiles(dto.docFiles, names ?? []),
       },
-      select: { closureApproval: true, closureDocs: true, optionalDocs: true },
+      select: { closureApproval: true, closureDocs: true, optionalDocs: true, docFiles: true },
     });
   }
 
@@ -136,7 +145,7 @@ export class OrdersController {
       if (!lead) throw new NotFoundException('Lead not found');
       if (lead.stage.kind === 'WON') throw new BadRequestException('This order is already closed');
       if (lead.closurePending) throw new BadRequestException('This order is already waiting for approval');
-      const company = await tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true, optionalDocs: true } });
+      const company = await tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureApproval: true, closureDocs: true, optionalDocs: true, docFiles: true } });
 
       for (const d of dto.documents) {
         if (!ownsKey(auth.companyId, d.key) || !d.key.includes('/closure/')) throw new BadRequestException(`Unknown file for "${d.name}"`);
@@ -144,14 +153,15 @@ export class OrdersController {
       // Papers attached here are kept on the lead's checklist too; papers already on the checklist go with the order.
       for (const d of dto.documents) {
         const name = d.name.trim();
+        const part = d.part ?? 1;
         await tx.leadDocument.upsert({
-          where: { leadId_name: { leadId: id, name } },
-          create: { companyId: auth.companyId, leadId: id, name, key: d.key, uploadedById: auth.id },
+          where: { leadId_name_part: { leadId: id, name, part } },
+          create: { companyId: auth.companyId, leadId: id, name, part, key: d.key, uploadedById: auth.id },
           update: { key: d.key, uploadedById: auth.id, createdAt: new Date() },
         });
       }
-      const onFile = await tx.leadDocument.findMany({ where: { leadId: id }, orderBy: { createdAt: 'asc' } });
-      const missing = company.closureDocs.filter((n) => !company.optionalDocs.includes(n) && !onFile.some((d) => d.name === n));
+      const onFile = await tx.leadDocument.findMany({ where: { leadId: id }, orderBy: [{ createdAt: 'asc' }, { part: 'asc' }] });
+      const missing = missingDocs(checklistOf(company), onFile);
       if (missing.length) throw new BadRequestException(`Upload first: ${missing.join(', ')}`);
 
       let quote: Quote | null = null;
@@ -169,7 +179,7 @@ export class OrdersController {
         }
       }
       const value = quote ? quote.total.toNumber() : lead.estimatedValue ?? 0;
-      const docs = onFile.map((d) => ({ name: d.name, key: d.key }));
+      const docs = onFile.map((d) => ({ name: docLabel(d), key: d.key }));
       if (dto.closure) {
         const c = dto.closure;
         await tx.lead.update({

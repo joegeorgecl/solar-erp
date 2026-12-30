@@ -7,12 +7,13 @@ import {
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, Select, Spinner, cx, fmtDate, inr, useToast } from '../../components/ui';
 import { del, get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
-import { CALL_OUTCOMES, followUpLabel, fromLocalInput, productLabel, showCustom, stageColor, toLocalInput, useSalesMeta, waLink, type Activity, type CustomFieldDef, type Intent, type LeadDetail, type Task } from '../../lib/sales';
+import { CALL_OUTCOMES, followUpLabel, fromLocalInput, productLabel, showCustom, stageColor, toLocalInput, useSalesMeta, waLink, type Activity, type CustomFieldDef, type Intent, type LeadDetail, type Task, filesOnLead, type ChecklistDoc } from '../../lib/sales';
 import CustomFieldInput, { toFormValue } from './CustomFieldInput';
 import { SectionBox } from '../../components/kseb';
 import { FormViewModal } from '../../components/forms';
 import type { FormResponse } from '../../lib/forms';
 import { mapLink, openFile, uploadDocument } from '../../lib/field';
+import { LocationActions, locationText, readLocation, SiteLocationInput } from '../../components/location';
 import { ScheduleVisitModal, startCall, VisitDetailModal, VisitStatusBadge } from '../../components/field';
 import { STATUS, money } from '../../lib/quotes';
 import { PROJECT_STATUS } from '../../lib/ops';
@@ -176,6 +177,7 @@ export default function LeadDetailPage() {
                 {l.lostReason && <Row icon={AlertTriangle} label="Lost reason">{l.lostReason}</Row>}
               </dl>
             </Card>
+            <SiteLocationCard lead={l} />
             <BillingCard lead={l} onEdit={() => setEditing(2)} />
           </div>
           <div className="space-y-6">
@@ -644,7 +646,7 @@ function ToolsPanel({ lead: l, onCloseOrder, onSaved }: { lead: LeadDetail; onCl
   const closureFields = (meta?.fields ?? []).filter((f) => /order closure/i.test(groupOf(f)) && f.type !== 'CALCULATED');
   const closureFilled = closureFields.filter((f) => filled(l.custom?.[f.key])).length;
   const checklist = meta?.documents ?? [];
-  const uploaded = checklist.filter((d) => l.documents.some((x) => x.name === d.name)).length;
+  const uploaded = checklist.filter((d) => filesOnLead(d, l.documents) >= d.files).length;
   const won = l.stage.kind === 'WON';
 
   const steps: { title: string; label: string; tone: Tone }[] = [
@@ -757,7 +759,10 @@ function QuotesList({ lead }: { lead: LeadDetail }) {
   );
 }
 
-/** The company's checklist (Aadhaar, electricity bill…) plus any other papers. Uploading again replaces the file. */
+/**
+ * The company's checklist (Aadhaar, electricity bill…) plus any other papers. A paper collected as several files
+ * (two photos of a bill) gets one slot per file. Uploading again replaces that file.
+ */
 function DocumentsList({ lead }: { lead: LeadDetail }) {
   const { data: meta } = useSalesMeta();
   const can = useCan();
@@ -766,18 +771,22 @@ function DocumentsList({ lead }: { lead: LeadDetail }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [other, setOther] = useState('');
   const checklist = meta?.documents ?? [];
-  const extras = lead.documents.filter((d) => !checklist.some((c) => c.name === d.name)).map((d) => ({ name: d.name, required: false }));
-  const rows = [...checklist, ...extras];
+  const extraNames = [...new Set(lead.documents.filter((d) => !checklist.some((c) => c.name === d.name)).map((d) => d.name))];
+  const rows: ChecklistDoc[] = [
+    ...checklist,
+    ...extraNames.map((name) => ({ name, required: false, files: Math.max(...lead.documents.filter((d) => d.name === name).map((d) => d.part)) })),
+  ];
   const locked = lead.closurePending || !can('leads.edit');
   const refresh = () => qc.invalidateQueries({ queryKey: ['lead', lead.id] });
+  const slot = (name: string, part: number) => `${name}#${part}`;
 
-  async function upload(name: string, f: File) {
-    setBusy(name);
+  async function upload(name: string, part: number, f: File) {
+    setBusy(slot(name, part));
     try {
       const key = await uploadDocument(f);
-      await post(`/sales/leads/${lead.id}/documents`, { name, key, fileName: f.name });
+      await post(`/sales/leads/${lead.id}/documents`, { name, part, key, fileName: f.name });
       await refresh();
-      toast('ok', `${name} uploaded`);
+      toast('ok', `${name}${part > 1 ? ` (file ${part})` : ''} uploaded`);
       setOther('');
     } catch (e) {
       toast('err', (e as Error).message);
@@ -791,10 +800,10 @@ function DocumentsList({ lead }: { lead: LeadDetail }) {
     onError: (e) => toast('err', (e as Error).message),
   });
 
-  const picker = (name: string, label: string) => (
+  const picker = (name: string, part: number, label: string) => (
     <label className={cx('flex cursor-pointer items-center gap-1.5 rounded-md border border-dashed border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:border-brand-400 hover:text-brand-700', (busy !== null || !name.trim()) && 'pointer-events-none opacity-60')}>
-      <Upload className="size-4" /> {busy === name.trim() ? 'Uploading…' : label}
-      <input type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) upload(name.trim(), file); }} />
+      <Upload className="size-4" /> {busy === slot(name.trim(), part) ? 'Uploading…' : label}
+      <input type="file" accept="application/pdf,image/*" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) upload(name.trim(), part, file); }} />
     </label>
   );
 
@@ -802,27 +811,90 @@ function DocumentsList({ lead }: { lead: LeadDetail }) {
     <div className="space-y-2">
       {!rows.length && <p className="text-sm text-slate-500">No checklist yet. Set the documents you collect in Sales settings → Order closure.</p>}
       {rows.map((r, i) => {
-        const doc = lead.documents.find((d) => d.name === r.name);
+        const have = filesOnLead(r, lead.documents);
+        const done = have >= r.files;
+        const parts = Array.from({ length: r.files }, (_, k) => k + 1);
         return (
-          <div key={r.name} className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 px-3 py-2">
-            <span className={cx('grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold', doc ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-600')}>{doc ? <CheckCircle2 className="size-4" /> : i + 1}</span>
-            <div className="min-w-48 flex-1">
-              <div className="text-sm font-medium text-slate-900">{r.name}{r.required && <span className="text-red-600"> *</span>}</div>
-              <div className="text-xs text-slate-500">{doc ? `${doc.fileName ?? 'File'} · ${fmtDate(doc.createdAt)}${doc.uploadedBy ? ` · ${doc.uploadedBy.name}` : ''}` : 'Not uploaded'}</div>
+          <div key={r.name} className="rounded-lg border border-slate-200 px-3 py-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={cx('grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold', done ? 'bg-emerald-500 text-white' : have ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600')}>{done ? <CheckCircle2 className="size-4" /> : i + 1}</span>
+              <div className="min-w-0 flex-1 text-sm font-medium text-slate-900">
+                {r.name}{r.required && <span className="text-red-600"> *</span>}
+                {r.files > 1 && <span className="ml-2 text-xs font-normal text-slate-500">{have} of {r.files} files</span>}
+              </div>
             </div>
-            {doc && <Button variant="ghost" onClick={() => openFile(doc.key)}><Eye className="size-4" /> View</Button>}
-            {!locked && picker(r.name, doc ? 'Replace' : 'Upload')}
-            {doc && !locked && <button aria-label={`Remove ${r.name}`} onClick={() => confirm(`Remove ${r.name}?`) && remove.mutate(doc.id)} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"><X className="size-4" /></button>}
+            <div className="mt-1 space-y-1 pl-9">
+              {parts.map((part) => {
+                const doc = lead.documents.find((d) => d.name === r.name && d.part === part);
+                return (
+                  <div key={part} className="flex flex-wrap items-center gap-2">
+                    <div className="min-w-40 flex-1 text-xs text-slate-500">
+                      {r.files > 1 && <span className="mr-1 font-medium text-slate-700">{part === 1 ? 'First' : part === 2 ? 'Second' : `File ${part}`}:</span>}
+                      {doc ? `${doc.fileName ?? 'File'} · ${fmtDate(doc.createdAt)}${doc.uploadedBy ? ` · ${doc.uploadedBy.name}` : ''}` : 'Not uploaded'}
+                    </div>
+                    {doc && <Button variant="ghost" onClick={() => openFile(doc.key)}><Eye className="size-4" /> View</Button>}
+                    {!locked && picker(r.name, part, doc ? 'Replace' : 'Upload')}
+                    {doc && !locked && <button aria-label={`Remove ${r.name}${r.files > 1 ? ` file ${part}` : ''}`} onClick={() => confirm(`Remove ${r.name}${r.files > 1 ? ` (file ${part})` : ''}?`) && remove.mutate(doc.id)} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"><X className="size-4" /></button>}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         );
       })}
       {!locked && (
         <div className="flex flex-wrap items-center gap-2 pt-2">
           <div className="w-64"><Input aria-label="Other document name" placeholder="Other document, e.g. Purchase order" value={other} onChange={(e) => setOther(e.target.value)} /></div>
-          {picker(other, 'Upload')}
+          {picker(other, 1, 'Upload')}
         </div>
       )}
     </div>
+  );
+}
+
+/** Where the site is, kept on the lead and handed to the project; shareable with field staff and the service team. */
+function SiteLocationCard({ lead: l }: { lead: LeadDetail }) {
+  const can = useCan();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const known = l.siteLat != null || !!l.locationLink;
+  const save = useMutation({
+    mutationFn: () => {
+      const loc = readLocation(text);
+      if (typeof loc === 'string') throw new Error(loc);
+      return patch(`/sales/leads/${l.id}`, loc);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['lead', l.id] }); setEditing(false); toast('ok', 'Site location saved'); },
+  });
+  return (
+    <Card className="p-5">
+      <CardHead icon={MapPin} title="Site location"
+        action={can('leads.edit') && <Button variant="ghost" onClick={() => { setText(locationText(l)); save.reset(); setEditing(true); }}><PencilLine className="size-4" /> {known ? 'Change' : 'Add'}</Button>} />
+      {!known ? (
+        <p className="text-sm text-slate-500">Not added yet. Paste the Google Maps link of the house, or tap Here when standing at the site. It is also pinned at the first visit check-in.</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-slate-700">
+            {l.siteLat != null ? <span className="font-mono">{l.siteLat}, {l.siteLng}</span> : <span className="break-all">{l.locationLink}</span>}
+            {[l.address, l.city].filter(Boolean).length > 0 && <span className="block text-xs text-slate-500">{[l.address, l.city].filter(Boolean).join(', ')}</span>}
+          </p>
+          <LocationActions place={{ name: l.name, code: l.code, phone: l.phone, address: l.address, city: l.city }} loc={l} />
+        </div>
+      )}
+      {editing && (
+        <Modal open title="Site location" onClose={() => setEditing(false)}
+          footer={<>
+            {known && <Button variant="ghost" className="mr-auto text-red-600" onClick={() => { setText(''); }}>Clear</Button>}
+            <Button variant="secondary" onClick={() => setEditing(false)}>Cancel</Button>
+            <Button loading={save.isPending} onClick={() => save.mutate()}>Save</Button>
+          </>}>
+          <SiteLocationInput value={text} onChange={setText} />
+          <ErrorText error={save.error} />
+        </Modal>
+      )}
+    </Card>
   );
 }
 
@@ -840,7 +912,7 @@ function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose:
   const yn = (v: string) => (v === '' ? null : v === 'yes');
   const aadhaar = kseb.aadhaarNumber.replace(/\s/g, '');
   const aadhaarBad = aadhaar !== '' && !/^\d{12}$/.test(aadhaar);
-  const missing = (meta?.documents ?? []).filter((d) => d.required && !lead.documents.some((x) => x.name === d.name));
+  const missing = (meta?.documents ?? []).filter((d) => d.required && filesOnLead(d, lead.documents) < d.files);
   const close = useMutation({
     mutationFn: () => post<{ pending: boolean }>(`/sales/leads/${lead.id}/close-order`, {
       quoteId: quoteId || undefined, documents: [], note: note.trim() || undefined,
@@ -884,7 +956,7 @@ function CloseOrderModal({ lead, onClose, onDone }: { lead: LeadDetail; onClose:
             </div>
           </div>
           <Field label="Note (optional)"><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Payment terms, install date, anything the approver should know" /></Field>
-          {missing.length > 0 && <p className="text-sm text-amber-800">Still to upload: {missing.map((m) => m.name).join(', ')}</p>}
+          {missing.length > 0 && <p className="text-sm text-amber-800">Still to upload: {missing.map((m) => (m.files > 1 ? `${m.name} (${filesOnLead(m, lead.documents)} of ${m.files})` : m.name)).join(', ')}</p>}
           <ErrorText error={close.error} />
         </>
       )}

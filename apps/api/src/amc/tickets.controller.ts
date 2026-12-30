@@ -242,7 +242,7 @@ export class TicketsController {
       const t = await tx.serviceTicket.findUniqueOrThrow({
         where: { id },
         include: {
-          project: { select: { id: true, code: true, name: true, phone: true, email: true, address: true, city: true, pincode: true, siteLat: true, siteLng: true, capacityKw: true, systemType: true, status: true, lead: { select: { assignedTo: { select: { name: true } } } } } },
+          project: { select: { id: true, code: true, name: true, phone: true, email: true, address: true, city: true, pincode: true, siteLat: true, locationLink: true, siteLng: true, capacityKw: true, systemType: true, status: true, lead: { select: { assignedTo: { select: { name: true } } } } } },
           contract: { select: { id: true, code: true, packageName: true, startDate: true, endDate: true, status: true } },
           visit: { select: { seq: true, of: true, dueDate: true } },
           assignedTo: { select: { id: true, name: true, phone: true } }, createdBy: { select: { name: true } }, closedBy: { select: { name: true } },

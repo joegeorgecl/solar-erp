@@ -14,7 +14,7 @@ interface TicketDetail {
   id: string; code: string; summary: string; details: string | null; status: TicketStatus; priority: Priority; typeKey: string; issueKey: string | null; source: string;
   isComplaint: boolean; isRepeat: boolean; callerName: string | null; callerPhone: string | null; files: string[]; closeFiles: string[];
   dueDate: string | null; scheduledFor: string | null; createdAt: string; closedAt: string | null; resolution: string | null; rescheduleNote: string | null; cancelReason: string | null; overdue: boolean;
-  project: { id: string; code: string; name: string; phone: string; email: string | null; address: string | null; city: string | null; pincode: string | null; siteLat: number | null; siteLng: number | null; capacityKw: number | null; systemType: string | null; status: string; salesExec: string | null };
+  project: { id: string; code: string; name: string; phone: string; email: string | null; address: string | null; city: string | null; pincode: string | null; siteLat: number | null; siteLng: number | null; locationLink: string | null; capacityKw: number | null; systemType: string | null; status: string; salesExec: string | null };
   contract: { id: string; code: string; packageName: string; startDate: string | null; endDate: string | null; status: string } | null;
   visit: { seq: number; of: number; dueDate: string } | null;
   assignedTo: { id: string; name: string; phone: string | null } | null; createdBy: { name: string } | null; closedBy: { name: string } | null;

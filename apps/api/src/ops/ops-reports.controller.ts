@@ -11,7 +11,7 @@ import { isLocked, projectScope, today } from './workflow';
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY = 86_400_000;
 const person = { select: { id: true, name: true } } as const;
-const projectRef = { select: { id: true, code: true, name: true, city: true, phone: true, address: true, siteLat: true, siteLng: true, region: { select: { id: true, name: true } } } } as const;
+const projectRef = { select: { id: true, code: true, name: true, city: true, phone: true, address: true, siteLat: true, siteLng: true, locationLink: true, region: { select: { id: true, name: true } } } } as const;
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
 
 class PlannerQuery {

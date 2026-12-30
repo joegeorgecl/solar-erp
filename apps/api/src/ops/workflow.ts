@@ -142,6 +142,7 @@ export interface NewProject {
   pincode?: string | null;
   regionId?: string | null;
   siteLat?: number | null;
+  locationLink?: string | null;
   siteLng?: number | null;
   segment?: string | null;
   systemType?: string | null;
@@ -191,7 +192,7 @@ export async function createProject(tx: Tx, ctx: { companyId: string; actorId: s
       code: await nextCode(tx, ctx.companyId, 'project', ctx.tz),
       leadId: input.leadId ?? null, quoteId: input.quoteId ?? null, templateId: template.id,
       name: input.name.trim(), phone: input.phone.trim(), email: input.email || null, address: input.address || null, city: input.city || null, pincode: input.pincode || null,
-      regionId: input.regionId ?? null, siteLat: input.siteLat ?? null, siteLng: input.siteLng ?? null,
+      regionId: input.regionId ?? null, siteLat: input.siteLat ?? null, siteLng: input.siteLng ?? null, locationLink: input.locationLink ?? null,
       segment: input.segment || null, systemType: input.systemType || null, capacityKw: input.capacityKw ?? null, value: input.value,
       financing: input.financing ?? 'cash', loanBank: input.financing === 'loan' ? input.loanBank || null : null,
       managerId: input.managerId ?? null, startDate: start, targetDate: addDays(start, Math.max(0, ...steps.map((s) => s.days))),

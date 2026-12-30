@@ -104,7 +104,13 @@ export const ROOF_TYPES = ['RCC flat', 'RCC sloped', 'Metal sheet', 'Tiled', 'Gr
 export const SEGMENTS = ['Residential', 'Commercial', 'Industrial', 'Agricultural'];
 export const SUBSIDIES = ['PM Surya Ghar', 'State scheme', 'None', 'Not sure'];
 
-export interface LeadDocument { id: string; name: string; key: string; fileName: string | null; createdAt: string; uploadedBy: Ref | null }
+/** A paper on the lead document checklist; files > 1 when it is collected as several files (two photos of a bill). */
+export interface ChecklistDoc { name: string; required: boolean; files: number }
+
+/** How many of a paper's files are on the lead. */
+export const filesOnLead = (d: ChecklistDoc, docs: LeadDocument[]) => new Set(docs.filter((x) => x.name === d.name && x.part <= d.files).map((x) => x.part)).size;
+
+export interface LeadDocument { id: string; name: string; part: number; key: string; fileName: string | null; createdAt: string; uploadedBy: Ref | null }
 
 export interface Activity {
   id: string;
@@ -140,6 +146,7 @@ export interface LeadDetail extends Lead {
   visits: { id: string; purpose: string; status: import('./field').VisitStatus; scheduledAt: string; checkInAt: string | null; checkOutAt: string | null; checkInDistance: number | null; outcome: string | null; photos: string[]; assignedTo: { id: string; name: string } | null }[];
   siteLat: number | null;
   siteLng: number | null;
+  locationLink: string | null;
   closurePending: boolean;
   wonKw: number | null;
   panelProduct: (SystemProduct & { price: number }) | null;
@@ -166,7 +173,7 @@ export interface SalesMeta {
   fields: CustomFieldDef[];
   panels: SystemProduct[];
   inverters: SystemProduct[];
-  documents: { name: string; required: boolean }[];
+  documents: ChecklistDoc[];
   gstCategories: string[];
   formulaVariables: { name: string; label: string }[];
 }

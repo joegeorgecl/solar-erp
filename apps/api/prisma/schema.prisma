@@ -61,6 +61,7 @@ model Company {
   closureApproval     Boolean       @default(false) @map("closure_approval") // winning an order needs an approver's yes
   closureDocs         String[]      @default([]) @map("closure_docs") // the lead document checklist, in order
   optionalDocs        String[]      @default([]) @map("closure_docs_optional") // checklist entries that are not required
+  docFiles            Json          @default("{}") @map("closure_doc_files") // { "Latest electricity bill": 2 }: entries needing more than one file
   poApprovalAbove     Decimal?      @default(50000) @map("po_approval_above") @db.Decimal(14, 2) // POs with a total above this need approval; null = never
   repeatComplaintDays Int           @default(30) @map("repeat_complaint_days") // a complaint within this many days of the site's last one is a repeat
   visitLeadDays       Int           @default(7) @map("visit_lead_days") // AMC visit tickets are raised this many days before they fall due
@@ -399,8 +400,9 @@ model Lead {
   closedAt          DateTime?         @map("closed_at")
   lostReason        String?           @map("lost_reason")
   custom            Json              @default("{}") // company-defined fields (Phase 3)
-  siteLat           Float?            @map("site_lat") // pinned at the first visit check-in
+  siteLat           Float?            @map("site_lat") // typed in, picked from a Maps link, or pinned at the first visit check-in
   siteLng           Float?            @map("site_lng")
+  locationLink      String?           @map("location_link") // Google Maps link to the site, as pasted (may be a short link); goes to the project
   wonKw             Decimal?          @map("won_kw") @db.Decimal(10, 3) // capacity of the accepted quote
   closurePending    Boolean           @default(false) @map("closure_pending") // order closure waiting for approval
   closureInfo       Json?             @map("closure_info") // KSEB checklist given at order closure, copied to the project
@@ -466,11 +468,12 @@ model LeadDocument {
   name         String
   key          String // file key
   fileName     String?  @map("file_name")
+  part         Int      @default(1) // 1, 2… for papers that need several files (front and back, two photos)
   uploadedById String?  @map("uploaded_by_id") @db.Uuid
   uploadedBy   User?    @relation("LeadDocUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
   createdAt    DateTime @default(now()) @map("created_at")
 
-  @@unique([leadId, name])
+  @@unique([leadId, name, part])
   @@index([companyId, leadId])
   @@map("lead_documents")
 }
