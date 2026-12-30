@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  AlertTriangle, Boxes, CheckSquare, Briefcase, CalendarClock, ClipboardCheck, FileText, Home, LogOut, Map as MapIcon, MapPinned, Menu, MessageCircle, Settings, TrendingUp, UserCheck, Wrench, X,
+  AlertTriangle, Boxes, CheckSquare, ChevronDown, Briefcase, CalendarClock, ClipboardCheck, FileText, Home, LogOut, Map as MapIcon, MapPinned, Menu, MessageCircle, Settings, TrendingUp, UserCheck, Wrench, X,
 } from 'lucide-react';
 import { get } from '../lib/api';
 import { useCan, useLogout, useMe } from '../lib/auth';
@@ -84,6 +84,10 @@ export default function AppLayout() {
   const loc = useLocation();
   const can = useCan();
   const pending = usePendingApprovals();
+  // Sub-menus open for the module you are in; the arrow opens or closes one by hand until you move to another module.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const area = loc.pathname.split('/')[1];
+  useEffect(() => setToggled({}), [area]);
 
   const enabled = usage?.modules.filter((m) => m.enabled) ?? [];
   const fieldOn = !!me?.modules?.some((m) => m === 'sales' || m === 'hr' || m === 'operations');
@@ -131,10 +135,24 @@ export default function AppLayout() {
             : m.key === 'hr' && !teamView ? (approver ? '/attendance/corrections' : can('employees.manage', 'users.view') ? '/hr/employees' : '/attendance/settings')
             : m.key === 'inventory' && !can('inventory.view') ? (can('po.create', 'po.approve', 'po.receive') ? '/inv/pos' : can('dispatch.manage') ? '/inv/dispatch' : '/inv/items')
             : moduleHome(m.key);
+          const here = m.key === 'operations' ? loc.pathname.startsWith('/ops')
+            : m.key === 'documentation' ? loc.pathname.startsWith('/docs')
+            : m.key === 'inventory' ? loc.pathname.startsWith('/inv')
+            : m.key === 'hr' ? loc.pathname.startsWith('/attendance') || loc.pathname.startsWith('/hr')
+            : m.key === 'amc' ? loc.pathname.startsWith('/amc')
+            : m.key === 'sales' ? loc.pathname.startsWith('/sales')
+            : null; // null: no sub-menu
+          const subOpen = here !== null && (toggled[m.key] ?? here);
           return (
-            <div key={m.key}>
+            <div key={m.key} className="relative">
+              {here !== null && (
+                <button type="button" onClick={() => setToggled({ ...toggled, [m.key]: !subOpen })} aria-expanded={subOpen} aria-label={`${subOpen ? 'Close' : 'Open'} ${m.name} menu`}
+                  className="absolute right-1 top-1 z-10 rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white">
+                  <ChevronDown className={cx('size-4 transition-transform', !subOpen && '-rotate-90')} />
+                </button>
+              )}
               <NavLink to={home} end={m.key !== 'sales' && m.key !== 'operations' && m.key !== 'inventory' && m.key !== 'amc' && m.key !== 'hr' && m.key !== 'documentation'} className={m.key === 'operations' ? () => navCls({ isActive: loc.pathname.startsWith('/ops') && !(coordOn && loc.pathname.startsWith('/ops/planner')) }) : navCls}><Icon className="size-4" /> {m.name}</NavLink>
-              {m.key === 'operations' && loc.pathname.startsWith('/ops') && (
+              {m.key === 'operations' && subOpen && (
                 <div className="mt-1 space-y-0.5">
                   {opsBoss && <NavLink to="/ops" end className={subCls}>Dashboard</NavLink>}
                   <NavLink to="/ops/projects" className={subCls}>Projects</NavLink>
@@ -147,7 +165,7 @@ export default function AppLayout() {
                   {can('ops.settings') && <NavLink to="/ops/settings" className={subCls}>Ops settings</NavLink>}
                 </div>
               )}
-              {m.key === 'documentation' && loc.pathname.startsWith('/docs') && (
+              {m.key === 'documentation' && subOpen && (
                 <div className="mt-1 space-y-0.5">
                   <NavLink to="/docs" end className={subCls}>Cases</NavLink>
                   <NavLink to="/docs/queue" className={subCls}>My task queue</NavLink>
@@ -155,7 +173,7 @@ export default function AppLayout() {
                   <NavLink to="/docs/settings" className={subCls}>Documentation settings</NavLink>
                 </div>
               )}
-              {m.key === 'inventory' && loc.pathname.startsWith('/inv') && (
+              {m.key === 'inventory' && subOpen && (
                 <div className="mt-1 space-y-0.5">
                   {can('inventory.view') && <NavLink to="/inv" end className={subCls}>Dashboard</NavLink>}
                   {can('inventory.view', 'boq.manage', 'po.create') && <NavLink to="/inv/items" className={subCls}>SKU master</NavLink>}
@@ -173,7 +191,7 @@ export default function AppLayout() {
                   {can('inventory.settings') && <NavLink to="/inv/settings" className={subCls}>Inventory settings</NavLink>}
                 </div>
               )}
-              {m.key === 'hr' && (loc.pathname.startsWith('/attendance') || loc.pathname.startsWith('/hr')) && (
+              {m.key === 'hr' && subOpen && (
                 <div className="mt-1 space-y-0.5">
                   {teamView && <NavLink to="/attendance" end className={subCls}>Daily attendance</NavLink>}
                   {teamView && <NavLink to="/attendance/report" className={subCls}>Attendance report</NavLink>}
@@ -182,7 +200,7 @@ export default function AppLayout() {
                   <NavLink to="/attendance/settings" className={subCls}>HR settings</NavLink>
                 </div>
               )}
-              {m.key === 'amc' && loc.pathname.startsWith('/amc') && (
+              {m.key === 'amc' && subOpen && (
                 <div className="mt-1 space-y-0.5">
                   {can('amc.view') && <NavLink to="/amc/tickets" className={subCls}>Ticket centre</NavLink>}
                   {can('amc.view') && <NavLink to="/amc/complaints" className={subCls}>Complaints centre</NavLink>}
@@ -191,7 +209,7 @@ export default function AppLayout() {
                   {can('amc.manage') && <NavLink to="/amc/settings" className={subCls}>AMC settings</NavLink>}
                 </div>
               )}
-              {m.key === 'sales' && loc.pathname.startsWith('/sales') && (
+              {m.key === 'sales' && subOpen && (
                 <div className="mt-1 space-y-0.5">
                   <NavLink to="/sales" end className={subCls}>Dashboard</NavLink>
                   <NavLink to="/sales/monitoring" className={subCls}>Monitoring</NavLink>
