@@ -4,6 +4,8 @@ import { Copy, Plus, Search } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, cx, useToast } from '../../components/ui';
 import { get, patch, post } from '../../lib/api';
 import { useCan, useMe } from '../../lib/auth';
+import { useSalesMeta } from '../../lib/sales';
+import { brandsForKind } from '../../lib/sku-lists';
 import { money, type PriceBook, type Product } from '../../lib/quotes';
 
 type Form = {
@@ -46,6 +48,9 @@ function Products({ manage }: { manage: boolean }) {
   });
   const [editing, setEditing] = useState<Product | 'new' | null>(null);
   const [form, setForm] = useState<Form>(empty);
+  const { data: salesMeta } = useSalesMeta();
+  const brandChoices = brandsForKind(salesMeta?.skuBrands ?? [], form.kind === 'PANEL' ? 'panel' : form.kind === 'INVERTER' ? 'inverter' : 'battery');
+  const brandList = form.kind ? brandChoices : (salesMeta?.skuBrands ?? []).map((b) => b.name);
   const { data: me } = useMe();
   const invOn = !!me?.modules?.includes('inventory');
   const { data: stock } = useQuery({ queryKey: ['inv-meta'], queryFn: () => get<{ items: { id: string; sku: string; name: string }[] }>('/inv/meta'), enabled: invOn && manage, staleTime: 60_000 });
@@ -153,7 +158,7 @@ function Products({ manage }: { manage: boolean }) {
               {Object.entries(KINDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </Select>
           </Field>
-          <Field label="Brand"><Input value={form.brand} onChange={set('brand')} placeholder="e.g. Waaree, Deye" /></Field>
+          <Field label="Brand" hint="Spell it as in the brand list so leads can narrow by brand"><Input list="product-brands" value={form.brand} onChange={set('brand')} placeholder="e.g. Waaree, Deye" /><datalist id="product-brands">{brandList.map((b) => <option key={b} value={b} />)}</datalist></Field>
           <Field label="Segment"><Input list="product-segments" value={form.segment} onChange={set('segment')} placeholder="e.g. Residential" /><datalist id="product-segments">{SEGMENTS.map((c) => <option key={c} value={c} />)}</datalist></Field>
           <Field label="Type" hint="e.g. On-grid, Hybrid, Off-grid"><Input value={form.systemType} onChange={set('systemType')} /></Field>
           <Field label="Capacity per unit (kW)" hint="Used for kW targets and per-kW incentives"><Input type="number" min={0} step="0.001" value={form.capacityKw} onChange={set('capacityKw')} /></Field>

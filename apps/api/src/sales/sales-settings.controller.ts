@@ -13,6 +13,7 @@ import { ensureSalesDefaults } from './defaults';
 import { leadFields } from './custom-fields';
 import { leadScope } from './scope';
 import { checklistOf } from './doc-checklist';
+import { brandsOf } from '../inventory/sku-lists';
 
 const COLORS = ['slate', 'blue', 'cyan', 'indigo', 'violet', 'amber', 'green', 'red'];
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
@@ -90,11 +91,13 @@ export class SalesSettingsController {
         leadFields(tx),
         tx.product.findMany({ where: { kind: 'PANEL', active: true }, orderBy: [{ brand: 'asc' }, { name: 'asc' }], ...product }),
         tx.product.findMany({ where: { kind: 'INVERTER', active: true }, orderBy: [{ brand: 'asc' }, { capacityKw: 'asc' }, { name: 'asc' }], ...product }),
-        tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureDocs: true, optionalDocs: true, docFiles: true } }),
+        tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { closureDocs: true, optionalDocs: true, docFiles: true, itemCategories: true, itemBrands: true } }),
       ]);
       return plain({
         stages, sources, regions, users, fields: fields.filter((f) => f.active), panels, inverters,
         documents: checklistOf(company),
+        skuCategories: company.itemCategories, // the SKU lists, for the brands a lead asks for
+        skuBrands: brandsOf(company.itemBrands),
         gstCategories: GST_CATEGORIES,
         formulaVariables: FORMULA_VARIABLES,
       });

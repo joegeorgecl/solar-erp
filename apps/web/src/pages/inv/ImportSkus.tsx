@@ -112,7 +112,7 @@ export function ImportSkusModal({ onClose }: { onClose: () => void }) {
           Save your spreadsheet as CSV. Rows are matched on the SKU code: new codes are added, existing ones updated. Columns you leave out keep their current values.
           The file needs at least <b>SKU code</b>, <b>Name</b> and <b>Unit</b>.
         </p>
-        <button type="button" onClick={() => downloadCsv('sku-master-template.csv', SKU_COLUMNS.map((c) => c[0]), [['PNL-545-WAA', 'Solar panel 545W', 'Waaree', '545W Mono PERC', 'Solar Panel', 'Nos', '85414300', 12, 14500, 10, 20, 1, '', 'Yes', 'Active', '']])}
+        <button type="button" onClick={() => downloadCsv('sku-master-template.csv', SKU_COLUMNS.map((c) => c[0]), [['PNL-545-WAA', 'Solar panel 545W', 'Waaree', '545W Mono PERC', 'Solar Panel', 'Nos', '85414300', 12, 14500, 10, 20, 1, '', 'Yes', 'Available', '']])}
           className="inline-flex items-center gap-1.5 font-medium text-brand-700 hover:underline"><Download className="size-4" /> Download a template</button>
         <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-slate-300 p-4 hover:bg-slate-50">
           <FileUp className="size-5 text-slate-400" />

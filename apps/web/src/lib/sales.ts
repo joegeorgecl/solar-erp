@@ -1,3 +1,4 @@
+import type { BrandEntry } from './sku-lists';
 import { useQuery } from '@tanstack/react-query';
 import { get } from './api';
 import type { Ref } from './types';
@@ -89,6 +90,9 @@ export interface Lead {
   loanNeeded: boolean | null;
   panelProductId: string | null;
   inverterProductId: string | null;
+  panelBrand: string | null;
+  inverterBrand: string | null;
+  batteryBrand: string | null;
   gstCategory: string | null;
   gstin: string | null;
   customerCode: string | null;
@@ -174,6 +178,8 @@ export interface SalesMeta {
   panels: SystemProduct[];
   inverters: SystemProduct[];
   documents: ChecklistDoc[];
+  skuCategories: string[];
+  skuBrands: BrandEntry[];
   gstCategories: string[];
   formulaVariables: { name: string; label: string }[];
 }

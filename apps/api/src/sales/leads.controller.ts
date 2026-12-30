@@ -1,3 +1,4 @@
+import { pickFromLists } from '../inventory/sku-lists';
 import { handOver } from './orders.controller';
 import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -54,6 +55,10 @@ class LeadFields {
   @IsOptional() @nullable() @IsBoolean() loanNeeded?: boolean | null;
   @IsOptional() @nullable() @IsUUID() panelProductId?: string | null;
   @IsOptional() @nullable() @IsUUID() inverterProductId?: string | null;
+  /** Brands the customer wants, from the company's SKU brand list. */
+  @IsOptional() @nullable() @IsString() @MaxLength(60) panelBrand?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) inverterBrand?: string | null;
+  @IsOptional() @nullable() @IsString() @MaxLength(60) batteryBrand?: string | null;
   // Billing
   @IsOptional() @nullable() @IsIn(GST_CATEGORIES) gstCategory?: string | null;
   /** KSEB consumer number; the section is looked up from digits 3-6. */
@@ -300,7 +305,7 @@ export class LeadsController {
   update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateLeadDto) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       const before = await this.findVisible(tx, auth, id);
-      await this.checkRefs(tx, dto);
+      await this.checkRefs(tx, dto, before);
       const { custom, ...rest } = dto;
       const data = this.clean(rest);
       if (dto.phone) data.phone = normalizePhone(dto.phone);
@@ -616,7 +621,17 @@ export class LeadsController {
     });
   }
 
-  private async checkRefs(tx: Tx, dto: { regionId?: string | null; sourceId?: string | null; stageId?: string; panelProductId?: string | null; inverterProductId?: string | null }) {
+  private async checkRefs(
+    tx: Tx,
+    dto: { regionId?: string | null; sourceId?: string | null; stageId?: string; panelProductId?: string | null; inverterProductId?: string | null; panelBrand?: string | null; inverterBrand?: string | null; batteryBrand?: string | null },
+    before?: { panelBrand: string | null; inverterBrand: string | null; batteryBrand: string | null },
+  ) {
+    // Brands must come from the SKU brand list (kept as spelled there); a brand the lead already has may stay.
+    const keys = ['panelBrand', 'inverterBrand', 'batteryBrand'] as const;
+    if (keys.some((k) => dto[k])) {
+      const lists = await tx.company.findFirstOrThrow({ select: { itemCategories: true, itemBrands: true } });
+      for (const k of keys) dto[k] = pickFromLists(lists, { brand: dto[k] }, before && { category: null, brand: before[k] }).brand;
+    }
     for (const [id, kind] of [[dto.panelProductId, 'PANEL'], [dto.inverterProductId, 'INVERTER']] as const) {
       if (!id) continue;
       const p = await tx.product.findUnique({ where: { id }, select: { kind: true } });

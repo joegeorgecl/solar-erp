@@ -101,7 +101,7 @@ export function DemandPage() {
         </>} />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="w-48"><Select aria-label="Warehouse" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}><option value="">All warehouses</option>{meta?.warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></div>
-        <div className="w-44"><Select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{meta?.categories.map((c) => <option key={c}>{c}</option>)}</Select></div>
+        <div className="w-44"><Select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{meta && [...new Set([...meta.categories, ...meta.usedCategories])].map((c) => <option key={c}>{c}</option>)}</Select></div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={onlyBuy} onChange={(e) => setOnlyBuy(e.target.checked)} /> Only items to buy</label>
         {data && <span className="ml-auto text-sm text-slate-500">{data.projectsCounted} running projects · {data.withDemand} items needed · <span className="font-medium text-slate-800">{data.toBuy} to buy</span></span>}
       </div>

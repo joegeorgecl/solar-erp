@@ -9,6 +9,7 @@ import { useCan } from '../../lib/auth';
 import { downloadCsv, rupees, todayKey } from '../../lib/ops';
 import { BOOK_ONLY, HEALTH, MOVE, qty, useInvMeta, type ItemStatus, type MoveType } from '../../lib/inv';
 import { SERIAL_STATUS, type SerialStatus } from '../../components/serials';
+import { brandsFor, ITEM_STATUS_LABEL, notInList, withCurrent } from '../../lib/sku-lists';
 
 interface Row {
   id: string; sku: string; name: string; brand: string | null; category: string | null; unit: string; hsn: string | null; avgCost: number; minStock: number; reorderQty: number;
@@ -22,13 +23,14 @@ export default function ItemsPage() {
   const { data: meta } = useInvMeta();
   const [q, setQ] = useState('');
   const [category, setCategory] = useState('');
+  const [brand, setBrand] = useState('');
   const [params] = useSearchParams();
   const [health, setHealth] = useState(params.get('health') ?? '');
   const [status, setStatus] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [editing, setEditing] = useState<Row | 'new' | null>(null);
   const [importing, setImporting] = useState(false);
-  const qs = new URLSearchParams({ ...(q.trim() && { q: q.trim() }), ...(category && { category }), ...(health && { health }), ...(status && { status }), ...(warehouseId && { warehouseId }) });
+  const qs = new URLSearchParams({ ...(q.trim() && { q: q.trim() }), ...(category && { category }), ...(brand && { brand }), ...(health && { health }), ...(status && { status }), ...(warehouseId && { warehouseId }) });
   const { data, isLoading } = useQuery({ queryKey: ['inv-items', qs.toString()], queryFn: () => get<Row[]>(`/inv/items?${qs}`) });
   const total = data?.reduce((a, r) => a + r.value, 0) ?? 0;
 
@@ -44,9 +46,10 @@ export default function ItemsPage() {
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative w-64"><Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-slate-400" /><Input placeholder="Name, SKU, brand, model or barcode" value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" /></div>
         <div className="w-44"><Select aria-label="Warehouse" value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}><option value="">All warehouses</option>{meta?.warehouses.filter((w) => w.active).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></div>
-        <div className="w-40"><Select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{meta?.categories.map((c) => <option key={c}>{c}</option>)}</Select></div>
+        <div className="w-40"><Select aria-label="Category" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{meta && [...new Set([...meta.categories, ...meta.usedCategories])].map((c) => <option key={c}>{c}</option>)}</Select></div>
+        <div className="w-40"><Select aria-label="Brand" value={brand} onChange={(e) => setBrand(e.target.value)}><option value="">All brands</option>{meta && [...new Set([...brandsFor(meta.brands, category), ...meta.usedBrands])].map((b) => <option key={b}>{b}</option>)}</Select></div>
         <div className="w-36"><Select aria-label="Stock health" value={health} onChange={(e) => setHealth(e.target.value)}><option value="">Any stock</option><option value="low">Low</option><option value="out">Out of stock</option><option value="healthy">Healthy</option></Select></div>
-        <div className="w-36"><Select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">In use</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option><option value="DISCONTINUED">Discontinued</option><option value="all">All</option></Select></div>
+        <div className="w-36"><Select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">In use</option><option value="ACTIVE">Available</option><option value="INACTIVE">Inactive</option><option value="DISCONTINUED">Discontinued</option><option value="all">All</option></Select></div>
         {data && <span className="ml-auto text-sm text-slate-500">{data.length} items · stock value <span className="font-medium text-slate-800">{rupees(total)}</span></span>}
       </div>
 
@@ -62,7 +65,7 @@ export default function ItemsPage() {
               <td className="px-4 py-3 font-medium tabular-nums">{qty(r.free)}</td>
               <td className="px-4 py-3 tabular-nums text-slate-600">{r.onOrder ? qty(r.onOrder) : '—'}</td>
               <td className="px-4 py-3 tabular-nums text-slate-600">{qty(r.minStock)}</td>
-              <td className="px-4 py-3">{r.status !== 'ACTIVE' ? <Badge>{r.status === 'INACTIVE' ? 'Inactive' : 'Discontinued'}</Badge> : <Badge color={HEALTH[r.health].color}>{HEALTH[r.health].label}</Badge>}</td>
+              <td className="px-4 py-3">{r.status !== 'ACTIVE' ? <Badge>{ITEM_STATUS_LABEL[r.status]}</Badge> : <Badge color={HEALTH[r.health].color}>{HEALTH[r.health].label}</Badge>}</td>
               <td className="px-4 py-3 text-right">{can('items.manage') && <button onClick={() => setEditing(r)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label={`Edit ${r.name}`}><Pencil className="size-4" /></button>}</td>
             </tr>
           ))}
@@ -79,7 +82,7 @@ export const SKU_COLUMNS: [string, string][] = [
   ['SKU code', 'sku'], ['Name', 'name'], ['Brand', 'brand'], ['Model / spec', 'model'], ['Category', 'category'], ['Unit', 'unit'], ['HSN', 'hsn'], ['GST %', 'gstRate'],
   ['Avg cost', 'avgCost'], ['Min stock', 'minStock'], ['Reorder qty', 'reorderQty'], ['Min order qty', 'minOrderQty'], ['Barcode', 'barcode'], ['Serial numbers', 'serialTracked'], ['Status', 'status'], ['Notes', 'notes'],
 ];
-const skuCells = (r: Row) => [r.sku, r.name, r.brand, r.model, r.category, r.unit, r.hsn, r.gstRate, r.avgCost, r.minStock, r.reorderQty, r.minOrderQty, r.barcode, r.serialTracked ? 'Yes' : 'No', r.status, r.notes];
+const skuCells = (r: Row) => [r.sku, r.name, r.brand, r.model, r.category, r.unit, r.hsn, r.gstRate, r.avgCost, r.minStock, r.reorderQty, r.minOrderQty, r.barcode, r.serialTracked ? 'Yes' : 'No', ITEM_STATUS_LABEL[r.status], r.notes];
 
 type ItemForm = { sku: string; name: string; brand: string; model: string; category: string; unit: string; hsn: string; gstRate: string; minStock: string; reorderQty: string; minOrderQty: string; barcode: string; serialTracked: boolean; avgCost: string; status: ItemStatus; notes: string };
 
@@ -93,6 +96,10 @@ export function ItemModal({ item, onClose, onSaved }: { item: Omit<Row, 'onHand'
     minStock: String(item?.minStock ?? 0), reorderQty: String(item?.reorderQty ?? 0), avgCost: item ? String(item.avgCost) : '', status: item?.status ?? 'ACTIVE', notes: item?.notes ?? '',
   });
   const set = (k: keyof ItemForm) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const can = useCan();
+  const cats = withCurrent(meta?.categories ?? [], item?.category);
+  const fitting = brandsFor(meta?.brands ?? [], f.category);
+  const brands = withCurrent(fitting, f.brand || item?.brand);
   const save = useMutation({
     mutationFn: () => {
       const body = {
@@ -118,9 +125,13 @@ export function ItemModal({ item, onClose, onSaved }: { item: Omit<Row, 'onHand'
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="sm:col-span-2"><Field label="Name"><Input value={f.name} onChange={set('name')} autoFocus /></Field></div>
         <Field label="SKU code" hint={item ? undefined : 'Leave blank for the next number'}><Input value={f.sku} onChange={set('sku')} placeholder="Auto" /></Field>
-        <Field label="Brand"><Input value={f.brand} onChange={set('brand')} list="inv-brands" /></Field>
+        <Field label="Category" hint={notInList(meta?.categories ?? [], f.category) ? 'No longer in the category list' : undefined}>
+          <Select value={f.category} onChange={set('category')}><option value="">Not set</option>{cats.map((c) => <option key={c}>{c}</option>)}</Select>
+        </Field>
+        <Field label="Brand" hint={notInList(fitting, f.brand) ? 'Not listed for this category' : f.category && fitting.length < (meta?.brands.length ?? 0) ? 'Brands listed for ' + f.category : undefined}>
+          <Select value={f.brand} onChange={set('brand')}><option value="">Not set</option>{brands.map((b) => <option key={b}>{b}</option>)}</Select>
+        </Field>
         <Field label="Model / spec"><Input value={f.model} onChange={set('model')} placeholder="e.g. 545W Mono PERC" /></Field>
-        <Field label="Category"><Input value={f.category} onChange={set('category')} list="inv-cats" /></Field>
         <Field label="Unit"><Input value={f.unit} onChange={set('unit')} list="inv-units" /></Field>
         <Field label="HSN code"><Input value={f.hsn} onChange={set('hsn')} /></Field>
         <Field label="GST rate (%)" hint="Filled in on purchase orders"><Input type="number" min={0} max={100} value={f.gstRate} onChange={set('gstRate')} placeholder="e.g. 18" /></Field>
@@ -129,16 +140,15 @@ export function ItemModal({ item, onClose, onSaved }: { item: Omit<Row, 'onHand'
         <Field label="Minimum stock" hint="For the whole company"><Input type="number" min={0} value={f.minStock} onChange={set('minStock')} /></Field>
         <Field label="Usual reorder qty"><Input type="number" min={0} value={f.reorderQty} onChange={set('reorderQty')} /></Field>
         <Field label="Average cost (₹)" hint={item ? 'Set by purchases once the item moves' : 'Optional, before any stock'}><Input type="number" min={0} value={f.avgCost} onChange={set('avgCost')} /></Field>
-        <Field label="Status"><Select value={f.status} onChange={set('status')}><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive (not bought now)</option><option value="DISCONTINUED">Discontinued</option></Select></Field>
+        <Field label="Status"><Select value={f.status} onChange={set('status')}><option value="ACTIVE">Available</option><option value="INACTIVE">Inactive (not bought now)</option><option value="DISCONTINUED">Discontinued</option></Select></Field>
         <div className="sm:col-span-2"><Field label="Notes"><Input value={f.notes} onChange={set('notes')} /></Field></div>
         <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-sm sm:col-span-3">
           <input type="checkbox" className="mt-0.5" checked={f.serialTracked} onChange={(e) => setF({ ...f, serialTracked: e.target.checked })} />
           <span><span className="font-medium">Track each unit by serial number</span><span className="block text-xs text-slate-500">Serial numbers are entered when goods are received and when they leave for a site, so every panel or inverter can be traced to its customer for warranty. Moves in whole units only.</span></span>
         </label>
       </div>
-      <datalist id="inv-brands">{meta?.brands.map((b) => <option key={b} value={b} />)}</datalist>
-      <datalist id="inv-cats">{meta?.categories.map((c) => <option key={c} value={c} />)}</datalist>
       <datalist id="inv-units">{meta?.units.map((u) => <option key={u} value={u} />)}</datalist>
+      {can('inventory.settings') && <p className="mt-3 text-xs text-slate-500">Category or brand missing? <Link to="/inv/settings" className="font-medium text-brand-700 hover:underline">Add it to the lists</Link> in Inventory settings.</p>}
       <ErrorText error={save.error} />
     </Modal>
   );

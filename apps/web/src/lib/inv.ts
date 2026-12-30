@@ -1,3 +1,4 @@
+import type { BrandEntry } from './sku-lists';
 import { useQuery } from '@tanstack/react-query';
 import { get } from './api';
 
@@ -13,8 +14,10 @@ export interface InvMeta {
   vendorTypes: string[];
   vendorGstCategories: string[];
   units: string[];
-  categories: string[];
-  brands: string[];
+  categories: string[]; // the company's SKU category list
+  brands: BrandEntry[]; // the company's SKU brand list
+  usedCategories: string[]; // what items carry, list or not
+  usedBrands: string[];
   poApprovalAbove: number | null;
 }
 

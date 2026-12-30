@@ -511,8 +511,9 @@ function SystemCard({ lead: l, onEdit }: { lead: LeadDetail; onEdit: () => void 
         <div className="ml-auto text-right text-sm text-slate-600">{[l.systemType, l.segment].filter(Boolean).join(' · ') || 'Type not set'}</div>
       </div>
       <dl className="mb-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-        <Product label="Panel" p={l.panelProduct} />
-        <Product label="Inverter" p={l.inverterProduct} />
+        <Product label="Panel" p={l.panelProduct} brand={l.panelBrand} />
+        <Product label="Inverter" p={l.inverterProduct} brand={l.inverterBrand} />
+        {l.batteryBrand && <Product label="Battery" p={null} brand={l.batteryBrand} />}
       </dl>
       <dl className="text-sm">
         <Grid items={[
@@ -525,11 +526,11 @@ function SystemCard({ lead: l, onEdit }: { lead: LeadDetail; onEdit: () => void 
   );
 }
 
-function Product({ label, p }: { label: string; p: LeadDetail['panelProduct'] }) {
+function Product({ label, p, brand }: { label: string; p: LeadDetail['panelProduct']; brand: string | null }) {
   return (
     <div className="rounded-lg border border-slate-200 px-3 py-2">
-      <dt className="text-xs text-slate-500">{label}</dt>
-      <dd className={cx('font-medium', p ? 'text-slate-900' : 'text-slate-400')}>{p ? productLabel(p) : 'Not selected'}</dd>
+      <dt className="text-xs text-slate-500">{label}{brand && <> · <span className="font-medium text-slate-700">{brand}</span></>}</dt>
+      <dd className={cx('font-medium', p ? 'text-slate-900' : 'text-slate-400')}>{p ? productLabel(p) : brand ? 'Brand only, no product yet' : 'Not selected'}</dd>
       {p && <dd className="text-xs text-slate-500">{inr(p.price)}</dd>}
     </div>
   );

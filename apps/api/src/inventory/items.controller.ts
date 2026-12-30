@@ -7,6 +7,7 @@ import { plain } from '../common/decimal';
 import { nextCode } from '../common/numbering';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { ensureInventoryDefaults, UNITS } from './stock';
+import { brandsOf, cleanSkuLists, MAX_LIST, pickFromLists } from './sku-lists';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 
@@ -71,8 +72,15 @@ class WarehouseDto {
   @IsOptional() @nullable() @IsUUID() holderId?: string | null;
 }
 
+class BrandDto {
+  @IsString() @MaxLength(60) name: string;
+  @IsArray() @ArrayMaxSize(MAX_LIST) @IsString({ each: true }) @MaxLength(60, { each: true }) categories: string[];
+}
+
 class SettingsDto {
   @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) poApprovalAbove?: number | null;
+  @IsOptional() @IsArray() @ArrayMaxSize(MAX_LIST) @IsString({ each: true }) @MaxLength(60, { each: true }) itemCategories?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(MAX_LIST) @ValidateNested({ each: true }) @Type(() => BrandDto) itemBrands?: BrandDto[];
 }
 
 class ItemQuery {
@@ -97,20 +105,25 @@ export class ItemsController {
   meta(@Auth() auth: AuthContext) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await ensureInventoryDefaults(tx, auth.companyId);
-      const [warehouses, items, vendors, company, projects, people] = await Promise.all([
+      const [warehouses, items, vendors, company, projects, people, used] = await Promise.all([
         tx.warehouse.findMany({ orderBy: [{ isDefault: 'desc' }, { kind: 'desc' }, { name: 'asc' }], include: { holder: { select: { id: true, name: true } } } }),
         tx.item.findMany({ where: { status: { not: 'DISCONTINUED' } }, select: { id: true, sku: true, name: true, brand: true, model: true, category: true, unit: true, avgCost: true, gstRate: true, minOrderQty: true, serialTracked: true, status: true }, orderBy: { name: 'asc' } }),
         tx.vendor.findMany({ where: { active: true, blacklisted: false }, select: { id: true, name: true, categories: true }, orderBy: { name: 'asc' } }),
-        tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { poApprovalAbove: true } }),
+        tx.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { poApprovalAbove: true, itemCategories: true, itemBrands: true } }),
         // Open projects, for direct-to-site purchase orders.
         tx.project.findMany({ where: { status: { in: ['ACTIVE', 'ON_HOLD'] } }, select: { id: true, code: true, name: true, city: true }, orderBy: { createdAt: 'desc' }, take: 500 }),
         // Who can hold field stock.
         tx.user.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+        // Every category and brand a SKU carries, discontinued ones too, for the list filters.
+        tx.item.groupBy({ by: ['category', 'brand'] }),
       ]);
       return plain({
         warehouses, items, vendors, projects, people, units: UNITS, vendorTypes: VENDOR_TYPES, vendorGstCategories: VENDOR_GST_CATEGORIES, poApprovalAbove: company.poApprovalAbove,
-        categories: [...new Set(items.map((i) => i.category).filter(Boolean))].sort(),
-        brands: [...new Set(items.map((i) => i.brand).filter(Boolean))].sort(),
+        // The company's lists, then anything items still carry from before (shown as "not in the list").
+        categories: company.itemCategories,
+        brands: brandsOf(company.itemBrands),
+        usedCategories: [...new Set(used.map((i) => i.category).filter((c): c is string => !!c))].sort(),
+        usedBrands: [...new Set(used.map((i) => i.brand).filter((b): b is string => !!b))].sort(),
       });
     });
   }
@@ -155,6 +168,7 @@ export class ItemsController {
       const sku = dto.sku?.trim().toUpperCase() || (await nextCode(tx, auth.companyId, 'item', auth.timezone));
       if (await tx.item.findFirst({ where: { sku } })) throw new BadRequestException(`Item code ${sku} is taken`);
       if (dto.barcode?.trim()) await this.barcodeFree(tx, dto.barcode.trim());
+      Object.assign(dto, pickFromLists(await this.lists(tx, auth.companyId), dto));
       return plain(await tx.item.create({ data: { companyId: auth.companyId, sku, ...this.fields(dto), avgCost: dto.avgCost ?? 0 } }));
     });
   }
@@ -168,6 +182,7 @@ export class ItemsController {
       const sku = dto.sku?.trim().toUpperCase() || item.sku;
       if (sku !== item.sku && (await tx.item.findFirst({ where: { sku } }))) throw new BadRequestException(`Item code ${sku} is taken`);
       if (dto.barcode?.trim()) await this.barcodeFree(tx, dto.barcode.trim(), id);
+      Object.assign(dto, pickFromLists(await this.lists(tx, auth.companyId), dto, item));
       // The average cost is kept by receipts once stock exists; it can only be typed in for an item never stocked.
       const stocked = await tx.stockMove.count({ where: { itemId: id } });
       if (dto.avgCost !== undefined && stocked && dto.avgCost !== item.avgCost.toNumber()) throw new BadRequestException('The average cost comes from purchases once an item has moved. Use a stock adjustment with a cost instead.');
@@ -224,6 +239,11 @@ export class ItemsController {
         const other = await tx.item.findFirst({ where: { barcode: { equals: r.barcode.trim(), mode: 'insensitive' }, sku: { not: r.sku!.trim().toUpperCase() } }, select: { sku: true } });
         if (other && !seen.has(other.sku)) errors.push(`Row ${i + 2}: barcode ${r.barcode.trim()} belongs to ${other.sku}`);
       }
+      const lists = await this.lists(tx, auth.companyId);
+      for (const [i, r] of dto.rows.entries()) {
+        try { Object.assign(r, pickFromLists(lists, r, byCode.get(r.sku!.trim().toUpperCase()))); }
+        catch (e) { errors.push(`Row ${i + 2}: ${(e as Error).message}`); }
+      }
       if (errors.length) throw new BadRequestException(errors.slice(0, 20));
       let created = 0, updated = 0, costKept = 0;
       for (const r of dto.rows) {
@@ -248,6 +268,10 @@ export class ItemsController {
       }
       return { created, updated, costKept };
     });
+  }
+
+  private lists(tx: Tx, companyId: string) {
+    return tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { itemCategories: true, itemBrands: true } });
   }
 
   private async barcodeFree(tx: Tx, barcode: string, notId?: string) {
@@ -360,7 +384,15 @@ export class ItemsController {
   @RequirePermissions('inventory.settings')
   async settings(@Auth() auth: AuthContext, @Body() dto: SettingsDto) {
     // The company row is not writable by the tenant role; this touches only the caller's own company.
-    return plain(await this.prisma.admin.company.update({ where: { id: auth.companyId }, data: { poApprovalAbove: dto.poApprovalAbove ?? null }, select: { poApprovalAbove: true } }));
+    const lists = dto.itemCategories || dto.itemBrands ? await this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { itemCategories: true, itemBrands: true } }) : null;
+    return plain(await this.prisma.admin.company.update({
+      where: { id: auth.companyId },
+      data: {
+        ...(dto.poApprovalAbove !== undefined && { poApprovalAbove: dto.poApprovalAbove }),
+        ...(lists && cleanSkuLists(dto.itemCategories ?? lists.itemCategories, dto.itemBrands ?? brandsOf(lists.itemBrands))),
+      },
+      select: { poApprovalAbove: true, itemCategories: true, itemBrands: true },
+    }));
   }
 
   /** Field stock needs the active person who carries it; a plain warehouse has nobody. */

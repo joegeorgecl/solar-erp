@@ -5,6 +5,7 @@ import { ensureSalesDefaults } from '../sales/defaults';
 import { KSEB_SECTIONS } from '../sales/kseb-sections';
 import { seedForms } from '../forms/forms';
 import { standardDocsData } from '../sales/doc-checklist';
+import { standardSkuLists } from '../inventory/sku-lists';
 
 export interface NewCompany {
   code: string;
@@ -24,7 +25,7 @@ export async function provisionCompany(db: PrismaClient, input: NewCompany) {
   const passwordHash = await bcrypt.hash(admin.password, 10);
   // Few round trips (one insert for all roles), since the database may be far from the server.
   return db.$transaction(async (tx) => {
-    const c = await tx.company.create({ data: { ...company, code: company.code.toUpperCase(), ...standardDocsData() } });
+    const c = await tx.company.create({ data: { ...company, code: company.code.toUpperCase(), ...standardDocsData(), ...standardSkuLists() } });
     await tx.role.createMany({
       data: DEFAULT_ROLES.map((r) => ({
         companyId: c.id, name: r.name, description: r.description, permissions: r.permissions, isSystem: !!r.isSystem, maxDiscount: r.maxDiscount ?? 0,

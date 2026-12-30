@@ -10,11 +10,12 @@ import {
 } from '../../lib/sales';
 import CustomFieldInput, { toFormValue } from './CustomFieldInput';
 import { ConsumerNumberField, consumerDigits } from '../../components/kseb';
+import { brandsForKind, notInList, withCurrent } from '../../lib/sku-lists';
 import { locationText, readLocation, SiteLocationInput, type SiteLocation } from '../../components/location';
 
 type Form = {
   name: string; dial: string; phone: string; altPhone: string; email: string; sourceId: string; intent: Intent;
-  segment: string; systemType: string; capacityKw: string; roofType: string; panelProductId: string; inverterProductId: string;
+  segment: string; systemType: string; capacityKw: string; roofType: string; panelProductId: string; inverterProductId: string; panelBrand: string; inverterBrand: string; batteryBrand: string;
   city: string; regionId: string; address: string; pincode: string; consumerNumber: string; state: string; district: string; location: string;
   monthlyBill: string; monthlyUnits: string; subsidy: string; loanNeeded: '' | 'yes' | 'no'; estimatedValue: string; requirement: string; gstCategory: string; gstin: string;
   assignedToId: string; telecallerId: string; managerId: string; remark: string; nextFollowUpAt: string;
@@ -42,7 +43,7 @@ const s = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 const fromLead = (l?: Lead): Form => ({
   name: s(l?.name), ...splitPhone(l?.phone), altPhone: s(l?.altPhone), email: s(l?.email), sourceId: s(l?.sourceId), intent: l?.intent ?? 'WARM',
   segment: l ? s(l.segment) : 'Residential', systemType: l ? s(l.systemType) : 'On-grid', capacityKw: s(l?.capacityKw), roofType: s(l?.roofType),
-  panelProductId: s(l?.panelProductId), inverterProductId: s(l?.inverterProductId),
+  panelProductId: s(l?.panelProductId), inverterProductId: s(l?.inverterProductId), panelBrand: s(l?.panelBrand), inverterBrand: s(l?.inverterBrand), batteryBrand: s(l?.batteryBrand),
   city: s(l?.city), regionId: s(l?.regionId), address: s(l?.address), pincode: s(l?.pincode), consumerNumber: s(l?.consumerNumber),
   state: l ? s(l.state) : 'Kerala', district: s(l?.district), location: locationText(l as Partial<SiteLocation> | undefined),
   monthlyBill: s(l?.monthlyBill), monthlyUnits: s(l?.monthlyUnits), subsidy: s(l?.subsidy), loanNeeded: l?.loanNeeded == null ? '' : l.loanNeeded ? 'yes' : 'no',
@@ -81,6 +82,7 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
         name: form.name, phone: joinPhone(form.dial, form.phone), altPhone: opt(form.altPhone), email: opt(form.email), sourceId: form.sourceId || null, intent: form.intent,
         segment: opt(form.segment), systemType: opt(form.systemType), capacityKw: n(form.capacityKw), roofType: opt(form.roofType),
         panelProductId: form.panelProductId || null, inverterProductId: form.inverterProductId || null,
+        panelBrand: form.panelBrand || null, inverterBrand: form.inverterBrand || null, batteryBrand: form.batteryBrand || null,
         city: opt(form.city), regionId: form.regionId || null, address: opt(form.address), pincode: opt(form.pincode), state: opt(form.state), district: opt(form.district),
         consumerNumber: consumerDigits(form.consumerNumber) || null,
         monthlyBill: n(form.monthlyBill), monthlyUnits: n(form.monthlyUnits), subsidy: opt(form.subsidy), loanNeeded: form.loanNeeded === '' ? null : form.loanNeeded === 'yes',
@@ -246,18 +248,15 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
                   <Chips options={ROOF_TYPES} value={form.roofType} onChange={(v) => setForm({ ...form, roofType: v })} />
                 </Field>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Panel" hint={meta && !meta.panels.length ? 'Mark products as "Panel" in Products to pick them here' : undefined}>
-                    <Select value={form.panelProductId} onChange={set('panelProductId')}>
-                      <option value="">Not selected</option>
-                      {meta?.panels.map((p) => <option key={p.id} value={p.id}>{productLabel(p)}</option>)}
-                    </Select>
-                  </Field>
-                  <Field label="Inverter" hint={meta && !meta.inverters.length ? 'Mark products as "Inverter" in Products to pick them here' : undefined}>
-                    <Select value={form.inverterProductId} onChange={set('inverterProductId')}>
-                      <option value="">Not selected</option>
-                      {meta?.inverters.map((p) => <option key={p.id} value={p.id}>{productLabel(p)}</option>)}
-                    </Select>
-                  </Field>
+                  <BrandPick label="Panel brand" kind="panel" value={form.panelBrand} original={lead?.panelBrand} onChange={(v) => setForm({ ...form, panelBrand: v, panelProductId: productFits(meta?.panels, form.panelProductId, v) ? form.panelProductId : '' })} />
+                  <ProductPick label="Panel" none={'Mark products as "Panel" in Products to pick them here'} products={meta?.panels} brand={form.panelBrand} value={form.panelProductId}
+                    onChange={(id, b) => setForm({ ...form, panelProductId: id, panelBrand: b ?? form.panelBrand })} />
+                  <BrandPick label="Inverter brand" kind="inverter" value={form.inverterBrand} original={lead?.inverterBrand} onChange={(v) => setForm({ ...form, inverterBrand: v, inverterProductId: productFits(meta?.inverters, form.inverterProductId, v) ? form.inverterProductId : '' })} />
+                  <ProductPick label="Inverter" none={'Mark products as "Inverter" in Products to pick them here'} products={meta?.inverters} brand={form.inverterBrand} value={form.inverterProductId}
+                    onChange={(id, b) => setForm({ ...form, inverterProductId: id, inverterBrand: b ?? form.inverterBrand })} />
+                  {(form.systemType !== 'On-grid' || form.batteryBrand) && (
+                    <BrandPick label="Battery brand" kind="battery" value={form.batteryBrand} original={lead?.batteryBrand} onChange={(v) => setForm({ ...form, batteryBrand: v })} />
+                  )}
                 </div>
                 <ConsumerNumberField value={form.consumerNumber} onChange={(v) => { setStepError(''); setForm({ ...form, consumerNumber: v }); }} />
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -393,5 +392,45 @@ function Chips({ options, value, onChange }: { options: string[]; value: string;
         </button>
       ))}
     </div>
+  );
+}
+
+type SystemProductOption = NonNullable<ReturnType<typeof useSalesMeta>['data']>['panels'][number];
+const sameText = (a: string | null | undefined, b: string) => !!a && a.trim().toLowerCase() === b.trim().toLowerCase();
+const productFits = (list: SystemProductOption[] | undefined, id: string, brand: string) => !id || !brand || sameText(list?.find((p) => p.id === id)?.brand, brand);
+
+/** A brand from the company's SKU brand list, narrowed to the ones that make this kind of equipment. */
+function BrandPick({ label, kind, value, original, onChange }: { label: string; kind: 'panel' | 'inverter' | 'battery'; value: string; original?: string | null; onChange: (v: string) => void }) {
+  const { data: meta } = useSalesMeta();
+  const fitting = brandsForKind(meta?.skuBrands ?? [], kind);
+  const options = withCurrent(fitting, value || original);
+  return (
+    <Field label={label} hint={meta && !meta.skuBrands.length ? 'Add brands under Inventory settings' : notInList(fitting, value) ? 'No longer in the brand list' : undefined}>
+      <Select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Any brand</option>
+        {options.map((b) => <option key={b}>{b}</option>)}
+      </Select>
+    </Field>
+  );
+}
+
+/** The exact product, narrowed to the chosen brand; picking one fills in its brand when that brand is listed. */
+function ProductPick({ label, none, products, brand, value, onChange }: { label: string; none: string; products?: SystemProductOption[]; brand: string; value: string; onChange: (id: string, brand?: string) => void }) {
+  const { data: meta } = useSalesMeta();
+  const all = products ?? [];
+  const ofBrand = brand ? all.filter((p) => sameText(p.brand, brand) || p.id === value) : all;
+  const shown = ofBrand.length ? ofBrand : all;
+  const hint = meta && !all.length ? none : brand && !ofBrand.length ? 'No products of this brand yet: showing all' : undefined;
+  return (
+    <Field label={label} hint={hint}>
+      <Select value={value} onChange={(e) => {
+        const p = all.find((x) => x.id === e.target.value);
+        const listed = p?.brand ? meta?.skuBrands.find((b) => sameText(p.brand, b.name))?.name : undefined;
+        onChange(e.target.value, listed);
+      }}>
+        <option value="">Not selected</option>
+        {shown.map((p) => <option key={p.id} value={p.id}>{productLabel(p)}</option>)}
+      </Select>
+    </Field>
   );
 }
