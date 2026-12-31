@@ -161,14 +161,14 @@ function LeadTable({ leads, selectable, selected, setSelected, onOpen }: { leads
   return (
     <Card className="overflow-x-auto">
       <table className="w-full text-left text-sm">
-        <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+        <thead className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500">
           <tr>
             {selectable && (
               <th className="w-10 px-4 py-3">
                 <input type="checkbox" aria-label="Select all" className="accent-brand-600" checked={all} onChange={() => setSelected(all ? [] : leads.map((l) => l.id))} />
               </th>
             )}
-            {['Lead', 'Phone', 'Stage', 'Intent', 'Source', 'Sales executive', 'Telecaller', 'Next follow-up', 'Latest remark', 'Created'].map((h) => <th key={h} className="whitespace-nowrap px-4 py-3 font-medium">{h}</th>)}
+            {['Lead', 'Phone', 'Stage', 'Intent', 'Source', 'Sales executive', 'Telecaller', 'Next follow-up', 'Latest remark', 'Created'].map((h) => <th key={h} className="whitespace-nowrap px-4 py-3.5 font-medium">{h}</th>)}
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100">
@@ -177,29 +177,29 @@ function LeadTable({ leads, selectable, selected, setSelected, onOpen }: { leads
             return (
               <tr key={l.id} onClick={() => onOpen(l)} className={cx('cursor-pointer hover:bg-slate-50', selected.includes(l.id) && 'bg-brand-50/50')}>
                 {selectable && (
-                  <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                  <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" aria-label={`Select ${l.name}`} className="accent-brand-600" checked={selected.includes(l.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, l.id] : selected.filter((x) => x !== l.id))} />
                   </td>
                 )}
-                <td className="px-4 py-3">
-                  <div className="font-medium text-slate-900">{l.name}</div>
-                  <div className="font-mono text-xs text-slate-400">{l.code}{l.city && <span className="font-sans"> · {l.city}</span>}</div>
+                <td className="px-4 py-3.5">
+                  <div className="min-w-40 whitespace-nowrap font-medium text-slate-900">{l.name}</div>
+                  <div className="mt-0.5 whitespace-nowrap text-xs text-slate-500">{l.code}{l.city && <> · {l.city}</>}</div>
                 </td>
-                <td className="whitespace-nowrap px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                <td className="whitespace-nowrap px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center gap-1.5">
                     <span className="text-slate-700">{l.phone}</span>
                     <a href={telLink(l.phone)} title="Call" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-brand-600"><Phone className="size-3.5" /></a>
                     <a href={waLink(l.phone)} target="_blank" rel="noreferrer" title="WhatsApp" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-emerald-600"><MessageCircle className="size-3.5" /></a>
                   </div>
                 </td>
-                <td className="whitespace-nowrap px-4 py-3"><StageBadge stage={l.stage} /></td>
-                <td className="px-4 py-3"><IntentBadge intent={l.intent} /></td>
-                <td className="whitespace-nowrap px-4 py-3 text-slate-600">{l.source?.name ?? '—'}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-slate-600">{l.assignedTo?.name ?? <span className="text-slate-400">Unassigned</span>}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-slate-600">{l.telecaller?.name ?? <span className="text-slate-400">—</span>}</td>
-                <td className="whitespace-nowrap px-4 py-3">{fu ? <Badge color={fu.tone}>{fu.text}</Badge> : <span className="text-slate-400">—</span>}</td>
-                <td className="max-w-64 truncate px-4 py-3 text-slate-600" title={l.latestRemark ?? ''}>{l.latestRemark ?? '—'}</td>
-                <td className="whitespace-nowrap px-4 py-3 text-slate-500">{new Date(l.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}</td>
+                <td className="whitespace-nowrap px-4 py-3.5"><StageBadge stage={l.stage} /></td>
+                <td className="px-4 py-3.5"><IntentBadge intent={l.intent} /></td>
+                <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">{l.source?.name ?? <span className="text-slate-300">—</span>}</td>
+                <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">{l.assignedTo?.name ?? <span className="text-slate-400">Unassigned</span>}</td>
+                <td className="whitespace-nowrap px-4 py-3.5 text-slate-600">{l.telecaller?.name ?? <span className="text-slate-300">—</span>}</td>
+                <td className="whitespace-nowrap px-4 py-3.5">{fu ? <Badge color={fu.tone}>{fu.text}</Badge> : <span className="text-slate-300">—</span>}</td>
+                <td className="max-w-64 truncate px-4 py-3.5 text-slate-600" title={l.latestRemark ?? ''}>{l.latestRemark ?? <span className="text-slate-300">—</span>}</td>
+                <td className="whitespace-nowrap px-4 py-3.5 text-slate-500">{new Date(l.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}</td>
               </tr>
             );
           })}
@@ -275,8 +275,10 @@ export function StageBadge({ stage }: { stage: { name: string; color: string } }
   return <span className={cx('inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium', stageColor(stage.color).badge)}><span className={cx('size-1.5 rounded-full', stageColor(stage.color).dot)} />{stage.name}</span>;
 }
 
+export const intentLabel = (i: string) => i[0] + i.slice(1).toLowerCase();
+
 export function IntentBadge({ intent }: { intent: keyof typeof INTENT_STYLE }) {
-  return <span className={cx('inline-flex rounded-md px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset', INTENT_STYLE[intent])}>{intent}</span>;
+  return <span className={cx('inline-flex rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset', INTENT_STYLE[intent])}>{intentLabel(intent)}</span>;
 }
 
 function Chip({ active, onClick, children, tone }: { active: boolean; onClick: () => void; children: React.ReactNode; tone?: 'amber' | 'red' }) {

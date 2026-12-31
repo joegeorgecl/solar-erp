@@ -7,7 +7,7 @@ import { plain } from '../common/decimal';
 import { nextCode } from '../common/numbering';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { ensureInventoryDefaults, UNITS } from './stock';
-import { brandsOf, cleanSkuLists, MAX_LIST, pickFromLists } from './sku-lists';
+import { brandsOf, pickFromLists, saveSkuLists, SkuListsDto } from './sku-lists';
 
 const nullable = () => ValidateIf((_, v) => v !== null && v !== undefined);
 
@@ -72,15 +72,8 @@ class WarehouseDto {
   @IsOptional() @nullable() @IsUUID() holderId?: string | null;
 }
 
-class BrandDto {
-  @IsString() @MaxLength(60) name: string;
-  @IsArray() @ArrayMaxSize(MAX_LIST) @IsString({ each: true }) @MaxLength(60, { each: true }) categories: string[];
-}
-
-class SettingsDto {
+class SettingsDto extends SkuListsDto {
   @IsOptional() @nullable() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) poApprovalAbove?: number | null;
-  @IsOptional() @IsArray() @ArrayMaxSize(MAX_LIST) @IsString({ each: true }) @MaxLength(60, { each: true }) itemCategories?: string[];
-  @IsOptional() @IsArray() @ArrayMaxSize(MAX_LIST) @ValidateNested({ each: true }) @Type(() => BrandDto) itemBrands?: BrandDto[];
 }
 
 class ItemQuery {
@@ -384,15 +377,13 @@ export class ItemsController {
   @RequirePermissions('inventory.settings')
   async settings(@Auth() auth: AuthContext, @Body() dto: SettingsDto) {
     // The company row is not writable by the tenant role; this touches only the caller's own company.
-    const lists = dto.itemCategories || dto.itemBrands ? await this.prisma.admin.company.findUniqueOrThrow({ where: { id: auth.companyId }, select: { itemCategories: true, itemBrands: true } }) : null;
-    return plain(await this.prisma.admin.company.update({
+    const lists = dto.itemCategories || dto.itemBrands ? await saveSkuLists(this.prisma, auth.companyId, dto) : {};
+    const c = await this.prisma.admin.company.update({
       where: { id: auth.companyId },
-      data: {
-        ...(dto.poApprovalAbove !== undefined && { poApprovalAbove: dto.poApprovalAbove }),
-        ...(lists && cleanSkuLists(dto.itemCategories ?? lists.itemCategories, dto.itemBrands ?? brandsOf(lists.itemBrands))),
-      },
+      data: { ...(dto.poApprovalAbove !== undefined && { poApprovalAbove: dto.poApprovalAbove }) },
       select: { poApprovalAbove: true, itemCategories: true, itemBrands: true },
-    }));
+    });
+    return plain({ ...c, ...lists });
   }
 
   /** Field stock needs the active person who carries it; a plain warehouse has nobody. */

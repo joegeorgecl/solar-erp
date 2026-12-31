@@ -109,7 +109,7 @@ function Products({ manage }: { manage: boolean }) {
       </div>
       <Card className="overflow-x-auto">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <thead className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500">
             <tr>
               {['Product', 'Segment / type', 'kW', 'Unit', 'List price', 'Floor', 'GST', ''].map((h, i) => (
                 <th key={i} className={cx('whitespace-nowrap px-4 py-3 font-medium', ['List price', 'Floor', 'GST', 'kW'].includes(h) && 'text-right')}>{h}</th>
@@ -219,7 +219,7 @@ function Books({ manage }: { manage: boolean }) {
       </div>
       <Card className="overflow-x-auto">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <thead className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500">
             <tr>{['Version', 'Valid', 'Status', 'Products', ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -316,7 +316,7 @@ function PricesModal({ book, manage, onClose, onDone }: { book: PriceBook; manag
           <Input placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="max-h-[55vh] overflow-y-auto rounded-lg border border-slate-200">
             <table className="w-full text-sm">
-              <thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <thead className="sticky top-0 bg-slate-50 text-left text-xs text-slate-500">
                 <tr><th className="px-3 py-2">In list</th><th className="px-3 py-2">Product</th><th className="px-3 py-2 text-right">List price</th><th className="px-3 py-2 text-right">Floor price</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

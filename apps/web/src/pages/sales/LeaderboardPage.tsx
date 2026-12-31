@@ -71,7 +71,7 @@ export default function LeaderboardPage() {
           )}
           <Card className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500">
                 <tr>{head.map((h, i) => <th key={h} className={cx('px-4 py-3 font-medium', i > 1 && 'text-right')}>{h}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-100 tabular-nums">

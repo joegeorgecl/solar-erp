@@ -1,9 +1,22 @@
 import { BadRequestException } from '@nestjs/common';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
+import type { PrismaService } from '../prisma/prisma.service';
 
 /** One brand in the company's brand list; `categories` empty means it fits every category. */
 export interface BrandEntry { name: string; categories: string[] }
 
 export const MAX_LIST = 100;
+
+export class BrandDto {
+  @IsString() @MaxLength(60) name: string;
+  @IsArray() @ArrayMaxSize(MAX_LIST) @IsString({ each: true }) @MaxLength(60, { each: true }) categories: string[];
+}
+
+export class SkuListsDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(MAX_LIST) @IsString({ each: true }) @MaxLength(60, { each: true }) itemCategories?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(MAX_LIST) @ValidateNested({ each: true }) @Type(() => BrandDto) itemBrands?: BrandDto[];
+}
 
 export const STANDARD_CATEGORIES = ['Battery', 'Cable', 'Earthing Kit', 'Electrical Kit', 'Inverter', 'Mounting Kit', 'Solar Panel'];
 
@@ -14,16 +27,18 @@ export const STANDARD_BRANDS: BrandEntry[] = [
   { name: 'Deye', categories: ['Inverter', 'Battery'] },
   { name: 'Enphase IQ8P', categories: ['Inverter'] },
   { name: 'Hoymiles', categories: ['Inverter'] },
-  { name: 'Microtek', categories: ['Inverter', 'Battery'] },
+  { name: 'Microtek', categories: ['Solar Panel', 'Inverter', 'Battery'] },
   { name: 'Panasonic', categories: ['Solar Panel', 'Battery'] },
-  { name: 'Solaire', categories: [] },
-  { name: 'V-Guard', categories: ['Inverter', 'Battery', 'Cable'] },
+  { name: 'Solaire', categories: ['Inverter'] },
+  { name: 'V-Guard', categories: ['Solar Panel', 'Inverter', 'Battery', 'Cable'] },
 ];
 
 /** For a new company. */
 export const standardSkuLists = () => ({ itemCategories: STANDARD_CATEGORIES, itemBrands: STANDARD_BRANDS as unknown as object[] });
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Letters and digits only, so "Adani/Waaree", "Enphase-IQ8P" and "V Guard" match "Adani / Waaree", "Enphase IQ8P" and "V-Guard". */
+const key = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const same = (a: string, b: string) => key(a) === key(b);
 
 export function brandsOf(raw: unknown): BrandEntry[] {
   if (!Array.isArray(raw)) return [];
@@ -70,4 +85,14 @@ export function pickFromLists(lists: { itemCategories: string[]; itemBrands: unk
     category: snap(value.category, lists.itemCategories, 'category', current?.category),
     brand: snap(value.brand, brands.map((b) => b.name), 'brand', current?.brand),
   };
+}
+
+/** Saves the lists for one company (Inventory settings). The companies table is written with the owner connection. */
+export async function saveSkuLists(prisma: PrismaService, companyId: string, dto: SkuListsDto) {
+  const now = await prisma.admin.company.findUniqueOrThrow({ where: { id: companyId }, select: { itemCategories: true, itemBrands: true } });
+  return prisma.admin.company.update({
+    where: { id: companyId },
+    data: cleanSkuLists(dto.itemCategories ?? now.itemCategories, dto.itemBrands ?? brandsOf(now.itemBrands)),
+    select: { itemCategories: true, itemBrands: true },
+  });
 }

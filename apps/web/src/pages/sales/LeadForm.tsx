@@ -146,30 +146,30 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-2 sm:p-8" onMouseDown={onClose}>
       <div className="flex w-full max-w-5xl overflow-hidden rounded-2xl bg-white shadow-2xl" onMouseDown={(e) => e.stopPropagation()} role="dialog" aria-label={editing ? `Edit ${lead!.code}` : 'Add lead'}>
         {/* Left: steps and preview */}
-        <aside className="hidden w-72 shrink-0 flex-col bg-gradient-to-br from-brand-700 via-brand-600 to-indigo-500 p-6 text-white md:flex">
-          <h2 className="text-2xl font-bold">{editing ? `Edit ${lead!.code}` : 'Add lead'}</h2>
-          <p className="mt-2 text-sm text-white/80">{editing ? 'Change any step, then save.' : 'Capture a new lead with contact, site, energy and team details.'}</p>
+        <aside className="hidden w-72 shrink-0 flex-col border-r border-slate-200/80 bg-slate-50 p-6 text-slate-700 md:flex">
+          <h2 className="text-xl font-semibold text-slate-900">{editing ? `Edit ${lead!.code}` : 'Add lead'}</h2>
+          <p className="mt-1.5 text-sm text-slate-500">{editing ? 'Change any step, then save.' : 'Capture a new lead with contact, site, energy and team details.'}</p>
           <ol className="mt-6 space-y-2">
             {STEPS.map((st, i) => (
               <li key={st.title}>
-                <button type="button" onClick={() => goTo(i)} className={cx('flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition', i === step ? 'bg-white/20 ring-2 ring-white/80' : 'hover:bg-white/10')}>
-                  <span className={cx('grid size-7 shrink-0 place-items-center rounded-full text-sm font-semibold', i === step ? 'bg-white text-brand-700' : i < step ? 'bg-emerald-400 text-white' : 'bg-white/25')}>
+                <button type="button" onClick={() => goTo(i)} className={cx('flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition', i === step ? 'bg-white shadow-sm ring-1 ring-slate-200' : 'hover:bg-white/70')}>
+                  <span className={cx('grid size-7 shrink-0 place-items-center rounded-full text-sm font-semibold', i === step ? 'bg-brand-600 text-white' : i < step ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-500')}>
                     {i < step ? <Check className="size-4" /> : i + 1}
                   </span>
-                  <span><span className="block text-sm font-semibold">{st.title}</span><span className="block text-xs text-white/75">{st.hint}</span></span>
+                  <span><span className={cx('block text-sm font-medium', i === step ? 'text-slate-900' : 'text-slate-600')}>{st.title}</span><span className="block text-xs text-slate-500">{st.hint}</span></span>
                 </button>
               </li>
             ))}
           </ol>
-          <div className="mt-auto rounded-xl bg-white p-4 text-slate-800 shadow-lg">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Lead preview</div>
+          <div className="mt-auto rounded-xl border border-slate-200/80 bg-white p-4 text-slate-800">
+            <div className="text-xs font-medium text-slate-500">Lead preview</div>
             <div className="mt-2 flex items-center gap-3">
               <span className="grid size-10 shrink-0 place-items-center rounded-full bg-brand-50 text-sm font-semibold text-brand-700">{initials}</span>
               <div className="min-w-0 flex-1">
                 <div className="truncate font-semibold">{form.name.trim() || 'New lead'}</div>
                 <div className="truncate text-xs text-slate-500">{form.phone.trim() ? `${form.dial} ${form.phone.trim()}` : 'No phone yet'}</div>
               </div>
-              <span className={cx('rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset', INTENT_STYLE[form.intent])}>{form.intent}</span>
+              <span className={cx('rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset', INTENT_STYLE[form.intent])}>{form.intent[0] + form.intent.slice(1).toLowerCase()}</span>
             </div>
             <div className="mt-2 flex flex-wrap gap-1">
               {[form.segment, form.capacityKw && `${form.capacityKw} kW`, form.systemType, panel?.brand].filter(Boolean).map((t) => (
@@ -183,13 +183,13 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
         <section className="flex min-h-[560px] min-w-0 flex-1 flex-col">
           <header className="flex items-start justify-between gap-4 px-6 pt-5">
             <div>
-              <div className="text-xs font-semibold uppercase tracking-wider text-brand-600">Step {step + 1} of {STEPS.length}</div>
-              <h3 className="text-xl font-bold text-slate-900">{STEPS[step].title}</h3>
+              <div className="text-xs font-medium text-slate-500">Step {step + 1} of {STEPS.length}</div>
+              <h3 className="text-lg font-semibold text-slate-900">{STEPS[step].title}</h3>
             </div>
             <button onClick={onClose} className="grid size-9 place-items-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200" aria-label="Close"><X className="size-4" /></button>
           </header>
           <div className="mt-4 grid grid-cols-4 gap-2 px-6">
-            {STEPS.map((st, i) => <div key={st.title} className={cx('h-1 rounded-full', i <= step ? 'bg-brand-600' : 'bg-slate-200')} />)}
+            {STEPS.map((st, i) => <div key={st.title} className={cx('h-1 rounded-full', i <= step ? 'bg-brand-500' : 'bg-slate-200')} />)}
           </div>
 
           <div className="min-w-0 flex-1 space-y-4 overflow-y-auto overflow-x-hidden px-6 py-5">
@@ -222,8 +222,8 @@ export default function LeadForm({ lead, onClose, onSaved, startStep = 0 }: { le
                   <div className="grid grid-cols-3 gap-2">
                     {(['HOT', 'WARM', 'COLD'] as Intent[]).map((i) => (
                       <button key={i} type="button" onClick={() => setForm({ ...form, intent: i })}
-                        className={cx('rounded-xl border py-3 text-sm font-semibold transition', form.intent === i ? cx(INTENT_STYLE[i], 'border-transparent ring-2') : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
-                        {i}
+                        className={cx('rounded-xl border py-2.5 text-sm font-medium transition', form.intent === i ? cx(INTENT_STYLE[i], 'border-transparent ring-1') : 'border-slate-200 text-slate-600 hover:bg-slate-50')}>
+                        {i[0] + i.slice(1).toLowerCase()}
                       </button>
                     ))}
                   </div>
@@ -387,7 +387,7 @@ function Chips({ options, value, onChange }: { options: string[]; value: string;
     <div className="flex flex-wrap gap-2">
       {[...options, ...extra].map((o) => (
         <button key={o} type="button" onClick={() => onChange(value === o ? '' : o)} aria-pressed={value === o}
-          className={cx('rounded-lg border px-3 py-2 text-sm font-medium transition', value === o ? 'border-brand-500 bg-brand-50 text-brand-700 ring-1 ring-brand-500' : 'border-slate-200 text-slate-700 hover:bg-slate-50')}>
+          className={cx('rounded-lg border px-3 py-2 text-sm transition', value === o ? 'border-brand-300 bg-brand-50 font-medium text-brand-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50')}>
           {o}
         </button>
       ))}

@@ -168,11 +168,11 @@ export default function LeadDetailPage() {
               <dl className="space-y-3 text-sm">
                 <Row icon={Phone} label="Phone">{l.phone}{l.altPhone && <span className="text-slate-500"> · {l.altPhone}</span>}</Row>
                 {l.email && <Row icon={Mail} label="Email"><a className="text-brand-700 hover:underline" href={`mailto:${l.email}`}>{l.email}</a></Row>}
-                <Row icon={MapPin} label="Location">{[l.address, l.city, l.district, l.state, l.pincode].filter(Boolean).join(', ') || '—'}{l.region && <span className="text-slate-500"> · {l.region.name}</span>}</Row>
+                <Row icon={MapPin} label="Location">{[l.address, l.city, l.district, l.state, l.pincode].filter(Boolean).join(', ') || dash}{l.region && <span className="text-slate-500"> · {l.region.name}</span>}</Row>
                 <Row icon={Zap} label="KSEB consumer number">
                   {l.consumerNumber ? <div className="flex flex-wrap items-center gap-2"><span className="font-mono">{l.consumerNumber}</span><SectionBox value={l.consumerNumber} compact /></div> : <span className="text-slate-400">Not added yet</span>}
                 </Row>
-                <Row icon={Sparkles} label="Requirement">{l.requirement || '—'}</Row>
+                <Row icon={Sparkles} label="Requirement">{l.requirement || dash}</Row>
                 <Grid items={[['Source', l.source?.name], ['Est. value', l.estimatedValue != null ? inr(l.estimatedValue) : null], ['Sales executive', l.assignedTo?.name ?? 'Unassigned'], ['Telecaller', l.telecaller?.name ?? '—'], ['Manager', l.manager?.name ?? '—'], ['Last activity', l.lastActivityAt ? fmtDate(l.lastActivityAt) : null]]} />
                 {l.lostReason && <Row icon={AlertTriangle} label="Lost reason">{l.lostReason}</Row>}
               </dl>
@@ -213,7 +213,7 @@ export default function LeadDetailPage() {
                       {who && !meta.users.some((u) => u.id === uid) && <option value={uid!}>{who.name} (deactivated)</option>}
                     </Select>
                   ) : (
-                    <div className="flex items-center gap-2 text-sm"><UserRound className="size-4 text-slate-400" />{who?.name ?? '—'}</div>
+                    <div className="flex items-center gap-2 text-sm"><UserRound className="size-4 text-slate-400" />{who?.name ?? dash}</div>
                   )}
                 </Field>
               ))}
@@ -470,19 +470,22 @@ function TasksCard({ lead, onChange }: { lead: LeadDetail; onChange: () => void 
   );
 }
 
+/** An empty value: a faint dash, so filled-in values stand out. */
+const dash = <span className="text-slate-300">—</span>;
+
 function Row({ icon: Icon, label, children }: { icon: typeof Phone; label: string; children: React.ReactNode }) {
   return (
     <div className="flex gap-3">
       <Icon className="mt-0.5 size-4 shrink-0 text-slate-400" />
-      <div className="min-w-0"><dt className="text-xs text-slate-500">{label}</dt><dd className="text-slate-800">{children}</dd></div>
+      <div className="min-w-0"><dt className="mb-0.5 text-xs text-slate-500">{label}</dt><dd className="text-slate-800">{children}</dd></div>
     </div>
   );
 }
 
 function Grid({ items }: { items: [string, string | null | undefined][] }) {
   return (
-    <div className="grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
-      {items.map(([k, v]) => <div key={k}><dt className="text-xs text-slate-500">{k}</dt><dd className="text-slate-800">{v || '—'}</dd></div>)}
+    <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 border-t border-slate-100 pt-4">
+      {items.map(([k, v]) => <div key={k}><dt className="mb-0.5 text-xs text-slate-500">{k}</dt><dd className="text-slate-800">{v || dash}</dd></div>)}
     </div>
   );
 }
@@ -502,10 +505,10 @@ function SystemCard({ lead: l, onEdit }: { lead: LeadDetail; onEdit: () => void 
   return (
     <Card className="p-5">
       <CardHead icon={Sun} title="Solar system" action={can('leads.edit') && <Button variant="ghost" onClick={onEdit}><PencilLine className="size-4" /> Edit</Button>} />
-      <div className="mb-4 flex items-center gap-4 rounded-xl bg-gradient-to-r from-brand-50 to-indigo-50 px-4 py-3">
+      <div className="mb-4 flex items-center gap-4 rounded-xl bg-brand-50/60 px-4 py-3">
         <Zap className="size-8 text-brand-600" />
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">System capacity</div>
+          <div className="text-xs font-medium text-slate-500">System capacity</div>
           <div className="text-2xl font-bold text-slate-900">{l.capacityKw != null ? `${l.capacityKw} kW` : '—'}</div>
         </div>
         <div className="ml-auto text-right text-sm text-slate-600">{[l.systemType, l.segment].filter(Boolean).join(' · ') || 'Type not set'}</div>
@@ -529,7 +532,7 @@ function SystemCard({ lead: l, onEdit }: { lead: LeadDetail; onEdit: () => void 
 function Product({ label, p, brand }: { label: string; p: LeadDetail['panelProduct']; brand: string | null }) {
   return (
     <div className="rounded-lg border border-slate-200 px-3 py-2">
-      <dt className="text-xs text-slate-500">{label}{brand && <> · <span className="font-medium text-slate-700">{brand}</span></>}</dt>
+      <dt className="mb-0.5 text-xs text-slate-500">{label}{brand && <> · <span className="font-medium text-slate-700">{brand}</span></>}</dt>
       <dd className={cx('font-medium', p ? 'text-slate-900' : 'text-slate-400')}>{p ? productLabel(p) : brand ? 'Brand only, no product yet' : 'Not selected'}</dd>
       {p && <dd className="text-xs text-slate-500">{inr(p.price)}</dd>}
     </div>
@@ -542,9 +545,9 @@ function BillingCard({ lead: l, onEdit }: { lead: LeadDetail; onEdit: () => void
     <Card className="p-5">
       <CardHead icon={Receipt} title="Customer GST" action={can('leads.edit') && <Button variant="ghost" onClick={onEdit}><PencilLine className="size-4" /> Edit</Button>} />
       <dl className="grid grid-cols-2 gap-3 text-sm">
-        <div><dt className="text-xs text-slate-500">Customer code</dt><dd className={cx(l.customerCode ? 'font-mono text-slate-900' : 'text-slate-400')}>{l.customerCode ?? 'Given when the order closes'}</dd></div>
-        <div><dt className="text-xs text-slate-500">GST category</dt><dd className="text-slate-800">{l.gstCategory || '—'}</dd></div>
-        <div className="col-span-2"><dt className="text-xs text-slate-500">GSTIN</dt><dd className="font-mono text-slate-800">{l.gstin || '—'}</dd></div>
+        <div><dt className="mb-0.5 text-xs text-slate-500">Customer code</dt><dd className={cx(l.customerCode ? 'font-mono text-slate-900' : 'text-slate-400')}>{l.customerCode ?? 'Given when the order closes'}</dd></div>
+        <div><dt className="mb-0.5 text-xs text-slate-500">GST category</dt><dd className="text-slate-800">{l.gstCategory || dash}</dd></div>
+        <div className="col-span-2"><dt className="mb-0.5 text-xs text-slate-500">GSTIN</dt><dd className="font-mono text-slate-800">{l.gstin || dash}</dd></div>
       </dl>
     </Card>
   );
@@ -681,7 +684,7 @@ function ToolsPanel({ lead: l, onCloseOrder, onSaved }: { lead: LeadDetail; onCl
           <Card className="p-5">
             <CardHead icon={FileText} title="Pricing" action={can('quotes.create') && <Link to={`/sales/quotes/new?leadId=${l.id}`}><Button><Plus className="size-4" /> New quote</Button></Link>} />
             <div className="mb-4 rounded-xl bg-slate-50 px-4 py-3">
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">Price{l.capacityKw != null && ` · ${l.capacityKw} kW system`}</div>
+              <div className="text-xs font-medium text-slate-500">Price{l.capacityKw != null && ` · ${l.capacityKw} kW system`}</div>
               <div className="text-2xl font-bold text-slate-900">{shared ? money(shared.total) : l.quotes[0] ? money(l.quotes[0].total) : 'No quote yet'}</div>
             </div>
             <QuotesList lead={l} />
@@ -725,7 +728,7 @@ function ToolsPanel({ lead: l, onCloseOrder, onSaved }: { lead: LeadDetail; onCl
             {closureFields.length ? (
               <>
                 <dl className="grid grid-cols-2 gap-3 text-sm">
-                  {closureFields.map((f) => <div key={f.id}><dt className="text-xs text-slate-500">{f.label}{f.required && ' *'}</dt><dd className="text-slate-800">{showCustom(f, l.custom?.[f.key])}</dd></div>)}
+                  {closureFields.map((f) => <div key={f.id}><dt className="mb-0.5 text-xs text-slate-500">{f.label}{f.required && ' *'}</dt><dd className="text-slate-800">{showCustom(f, l.custom?.[f.key])}</dd></div>)}
                 </dl>
                 {can('leads.edit') && <div className="mt-3 flex justify-end"><Button variant="ghost" onClick={() => setEditingGroup(true)}><PencilLine className="size-4" /> Fill in</Button></div>}
                 {editingGroup && <GroupEditModal lead={l} group={groupOf(closureFields[0])} onClose={() => setEditingGroup(false)} onSaved={onSaved} />}

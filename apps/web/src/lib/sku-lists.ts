@@ -3,7 +3,9 @@ export interface BrandEntry { name: string; categories: string[] }
 
 export const ITEM_STATUS_LABEL = { ACTIVE: 'Available', INACTIVE: 'Inactive', DISCONTINUED: 'Discontinued' } as const;
 
-const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Letters and digits only, as the server matches: "V Guard" is "V-Guard". */
+export const sameName = (a: string, b: string) => a.toLowerCase().replace(/[^a-z0-9]/g, '') === b.toLowerCase().replace(/[^a-z0-9]/g, '');
+const same = sameName;
 
 /** Brands that fit a category (all brands when none is picked). */
 export function brandsFor(brands: BrandEntry[], category: string) {

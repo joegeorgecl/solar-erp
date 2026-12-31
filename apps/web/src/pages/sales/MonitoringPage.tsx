@@ -63,7 +63,7 @@ export default function MonitoringPage() {
         <Card className="overflow-x-auto lg:col-span-3">
           <h2 className="px-5 pt-4 text-sm font-semibold">People today</h2>
           <table className="mt-2 w-full text-sm">
-            <thead className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+            <thead className="border-b border-slate-200 text-left text-xs text-slate-500">
               <tr>{['Name', 'Open leads', 'Due now', 'Calls', 'Connected', 'Visits fixed', 'Last call'].map((h, i) => <th key={h} className={cx('px-4 py-2 font-medium', i > 0 && 'text-right')}>{h}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-slate-100 tabular-nums">
@@ -108,7 +108,7 @@ export default function MonitoringPage() {
         <Card className="overflow-x-auto">
           <h2 className="flex items-center gap-2 px-5 pt-4 text-sm font-semibold"><UserPlus className="size-4" /> New leads today</h2>
           <table className="mt-2 w-full text-sm">
-            <thead className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+            <thead className="border-b border-slate-200 text-left text-xs text-slate-500">
               <tr>{['Lead', 'Source', 'Given to', 'Stage', 'Attempts'].map((h) => <th key={h} className="px-4 py-2 font-medium">{h}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-slate-100">

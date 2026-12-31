@@ -64,7 +64,7 @@ export default function ProjectsPage() {
         <>
           <Card className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
                 <tr>{['Project', 'Manager', 'Progress', `Now at (${TRACK_LABEL.work})`, `Now at (${TRACK_LABEL.docs})`, 'Value / paid', 'Target'].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

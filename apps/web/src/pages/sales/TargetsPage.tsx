@@ -153,7 +153,7 @@ function Breakdown({ title, metric, rows, sum }: { title: string; metric: Metric
     <Card className="overflow-x-auto">
       <h2 className="px-5 pt-4 text-sm font-semibold">{title}</h2>
       <table className="mt-2 w-full text-sm">
-        <thead className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+        <thead className="border-b border-slate-200 text-left text-xs text-slate-500">
           <tr><th className="px-5 py-2 font-medium">Name</th><th className="px-4 py-2 text-right font-medium">Target</th><th className="px-4 py-2 text-right font-medium">Achieved</th><th className="w-64 px-5 py-2 font-medium">Progress</th></tr>
         </thead>
         <tbody className="divide-y divide-slate-100 tabular-nums">

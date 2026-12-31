@@ -47,7 +47,7 @@ export default function QuotesPage() {
       </div>
       <Card className="overflow-x-auto">
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <thead className="border-b border-slate-200 bg-slate-50/70 text-xs text-slate-500">
             <tr>{['Quote', 'Customer', 'Status', 'Discount', 'Total', 'By', 'Created', 'Valid until'].map((h) => <th key={h} className={cx('whitespace-nowrap px-4 py-3 font-medium', (h === 'Total' || h === 'Discount') && 'text-right')}>{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">

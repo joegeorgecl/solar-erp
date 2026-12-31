@@ -52,7 +52,7 @@ function T({ head, children, empty, csv }: { head: string[]; children: React.Rea
     <Card className="overflow-x-auto">
       {csv && !empty && <div className="flex justify-end px-4 pt-3"><Button variant="ghost" onClick={csv}><Download className="size-4" /> CSV</Button></div>}
       <table className="w-full text-sm">
-        <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
           <tr>{head.map((h, i) => <th key={h} className={cx('px-4 py-3 font-medium', i > 0 && /^(#|Open|Overdue|Done|On time|Managing|Completed|Avg|Planned|Value|Paid|Balance|Waiting|Advances|Expenses|Held|Late|Days|Count|Pending|Approved|Rejected)/.test(h) && 'text-right')}>{h}</th>)}</tr>
         </thead>
         <tbody className="divide-y divide-slate-100 tabular-nums">{children}</tbody>

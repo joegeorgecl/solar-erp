@@ -97,7 +97,7 @@ function MonthView({ all }: { all: boolean }) {
           )}
           <Card className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
                 <tr>{['Name', 'Policy', 'Orders', 'Own revenue', 'Team revenue', 'kW', 'Incentive'].map((h, i) => <th key={h} className={cx('px-4 py-3 font-medium', i > 1 && 'text-right')}>{h}</th>)}</tr>
               </thead>
               <tbody className="divide-y divide-slate-100 tabular-nums">
@@ -146,7 +146,7 @@ function Policies() {
       </div>
       <Card className="overflow-x-auto">
         <table className="w-full text-sm">
-          <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+          <thead className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
             <tr>{['Policy', 'Role', 'Valid', 'Counts', 'Slabs', 'Status', ''].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">

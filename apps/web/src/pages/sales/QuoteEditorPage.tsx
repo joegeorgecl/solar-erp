@@ -160,7 +160,7 @@ export default function QuoteEditorPage() {
           </div>
         </div>
         <table className="w-full min-w-[860px] text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+          <thead className="bg-slate-50 text-left text-xs text-slate-500">
             <tr>
               <th className="w-8 px-3 py-2">#</th>
               <th className="px-2 py-2">Item</th>
