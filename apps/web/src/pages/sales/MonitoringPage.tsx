@@ -1,7 +1,8 @@
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { AlarmClock, CalendarCheck, Phone, PhoneCall, PhoneIncoming, UserPlus, RefreshCw } from 'lucide-react';
-import { Badge, Button, Card, PageHeader, Spinner, cx } from '../../components/ui';
+import { AlarmClock, CalendarCheck, CalendarX, Footprints, MapPin, Phone, Repeat, PhoneCall, PhoneIncoming, UserPlus, RefreshCw } from 'lucide-react';
+import { Badge, Button, Card, Input, PageHeader, Spinner, cx } from '../../components/ui';
 import { ago } from '../../components/Notifications';
 import { get } from '../../lib/api';
 import { INTENT_STYLE, stageColor, type Intent } from '../../lib/sales';
@@ -9,6 +10,7 @@ import { INTENT_STYLE, stageColor, type Intent } from '../../lib/sales';
 type Mon = {
   kpis: { pending: number; overdue: number; calls: number; connected: number; qualified: number; newLeads: number };
   hours: number[];
+  outcomes: { outcome: string; count: number }[];
   people: { userId: string; name: string; inactive: boolean; openLeads: number; due: number; calls: number; connected: number; qualified: number; lastCallAt: string | null }[];
   newLeads: { id: string; code: string; name: string; phone: string; createdAt: string; intent: Intent; source: { name: string } | null; assignedTo: { name: string } | null; stage: { name: string; color: string }; attempts: number }[];
   recent: { id: string; outcome: string | null; remark: string | null; createdAt: string; user: { name: string } | null; lead: { id: string; code: string; name: string; nextFollowUpAt: string | null; intent: Intent } }[];
@@ -18,6 +20,18 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
 
 export default function MonitoringPage() {
+  const [tab, setTab] = useState<'calls' | 'field'>('calls');
+  const tabs = (
+    <div className="flex w-fit rounded-lg border border-slate-300 bg-white p-0.5">
+      {([['calls', 'Calling'], ['field', 'Field visits']] as const).map(([k, l]) => (
+        <button key={k} onClick={() => setTab(k)} className={cx('rounded-md px-3 py-1.5 text-sm font-medium', tab === k ? 'bg-brand-600 text-white' : 'text-slate-600 hover:bg-slate-50')}>{l}</button>
+      ))}
+    </div>
+  );
+  return tab === 'calls' ? <CallingView tabs={tabs} /> : <FieldView tabs={tabs} />;
+}
+
+function CallingView({ tabs }: { tabs: ReactNode }) {
   const { data, isLoading, refetch, isFetching } = useQuery({ queryKey: ['monitoring'], queryFn: () => get<Mon>('/sales/performance/monitoring'), refetchInterval: 60_000 });
   if (isLoading || !data) return <Spinner />;
   const k = data.kpis;
@@ -35,6 +49,7 @@ export default function MonitoringPage() {
     <div className="mx-auto max-w-7xl space-y-6">
       <PageHeader title="Monitoring" subtitle="Today's calling: what is waiting, what got done, and by whom. Updates every minute."
         actions={<Button variant="secondary" onClick={() => refetch()} loading={isFetching}><RefreshCw className="size-4" /> Refresh</Button>} />
+      {tabs}
 
       <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {cards.map((c) => (
@@ -47,7 +62,8 @@ export default function MonitoringPage() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-5">
-        <Card className="p-5 lg:col-span-2">
+        <div className="space-y-6 lg:col-span-2">
+        <Card className="p-5">
           <h2 className="mb-4 text-sm font-semibold">Calls by hour</h2>
           <div className="flex h-40 items-end gap-1.5">
             {hours.map((x) => (
@@ -59,6 +75,21 @@ export default function MonitoringPage() {
             ))}
           </div>
         </Card>
+        <Card className="p-5">
+          <h2 className="text-sm font-semibold">Call results today</h2>
+          <p className="mb-3 text-xs text-slate-500">How today's calls ended.</p>
+          {data.outcomes.length ? (
+            <div className="space-y-2">
+              {data.outcomes.map((o) => (
+                <div key={o.outcome} className="text-sm">
+                  <div className="mb-0.5 flex justify-between"><span className="text-slate-700">{o.outcome}</span><span className="tabular-nums text-slate-500">{o.count} · {Math.round((o.count / k.calls) * 100)}%</span></div>
+                  <div className="h-1.5 rounded-full bg-slate-100"><div className={cx('h-full rounded-full', o.outcome === 'Connected' ? 'bg-emerald-500' : 'bg-slate-400')} style={{ width: `${(o.count / k.calls) * 100}%` }} /></div>
+                </div>
+              ))}
+            </div>
+          ) : <p className="text-sm text-slate-500">No calls logged yet today.</p>}
+        </Card>
+        </div>
 
         <Card className="overflow-x-auto lg:col-span-3">
           <h2 className="px-5 pt-4 text-sm font-semibold">People today</h2>
@@ -130,6 +161,86 @@ export default function MonitoringPage() {
           {!data.newLeads.length && <p className="p-8 text-center text-sm text-slate-500">No new leads today.</p>}
         </Card>
       </div>
+    </div>
+  );
+}
+
+type Field = {
+  purposes: string[];
+  totals: { planned: number; completed: number; missed: number; rescheduled: number; trackedKm: number };
+  rows: { userId: string; name: string; planned: number; completed: number; missed: number; cancelled: number; rescheduled: number; routeKm: number; trackedKm: number; gapKm: number; orders: number; conversion: number | null; byPurpose: Record<string, number> }[];
+};
+
+const dayStartIso = (key: string) => new Date(`${key}T00:00:00`).toISOString();
+const todayKeyLocal = () => new Date().toLocaleDateString('en-CA');
+
+/** Field visits per person: planned, done, missed, moved, distance, and what kind of visits they were. */
+function FieldView({ tabs }: { tabs: ReactNode }) {
+  const [range, setRange] = useState({ from: todayKeyLocal(), to: todayKeyLocal() });
+  const to = new Date(`${range.to}T00:00:00`);
+  to.setDate(to.getDate() + 1);
+  const q = `from=${dayStartIso(range.from)}&to=${to.toISOString()}`;
+  const { data, isLoading, refetch, isFetching } = useQuery({ queryKey: ['monitoring-field', q], queryFn: () => get<Field>(`/sales/performance/field?${q}`), refetchInterval: 60_000 });
+  const t = data?.totals;
+  const cards = t ? [
+    { label: 'Visits planned', value: t.planned, icon: CalendarCheck },
+    { label: 'Done', value: t.completed, icon: Footprints, sub: t.planned ? `${Math.round((t.completed / t.planned) * 100)}% of planned` : undefined },
+    { label: 'Missed', value: t.missed, icon: CalendarX, warn: t.missed > 0, sub: 'time passed, no check-in' },
+    { label: 'Rescheduled', value: t.rescheduled, icon: Repeat },
+    { label: 'Distance tracked', value: `${t.trackedKm} km`, icon: MapPin },
+  ] : [];
+  return (
+    <div className="mx-auto max-w-7xl space-y-6">
+      <PageHeader title="Monitoring" subtitle="Field visits: what was planned, what got done, and how far people went."
+        actions={<Button variant="secondary" onClick={() => refetch()} loading={isFetching}><RefreshCw className="size-4" /> Refresh</Button>} />
+      <div className="flex flex-wrap items-center gap-3">
+        {tabs}
+        <div className="flex items-center gap-2 text-sm">
+          <Input type="date" aria-label="From" value={range.from} max={range.to} onChange={(e) => e.target.value && setRange({ ...range, from: e.target.value })} />
+          <span className="text-slate-400">to</span>
+          <Input type="date" aria-label="To" value={range.to} min={range.from} onChange={(e) => e.target.value && setRange({ ...range, to: e.target.value })} />
+        </div>
+      </div>
+      {isLoading || !data ? <Spinner /> : <>
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {cards.map((c) => (
+            <Card key={c.label} className="p-4">
+              <div className="flex items-center gap-2 text-sm text-slate-500"><c.icon className="size-4" /> {c.label}</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums">{c.value}</div>
+              {c.sub && <div className={cx('text-xs', c.warn ? 'text-red-600' : 'text-slate-500')}>{c.sub}</div>}
+            </Card>
+          ))}
+        </div>
+        <Card className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50/70 text-left text-xs text-slate-500">
+              <tr>
+                {['Name', 'Planned', 'Done', 'Missed', 'Rescheduled', 'Route km', 'Tracked km', 'Difference', 'Orders', 'Conversion'].map((h, i) => <th key={h} className={cx('whitespace-nowrap px-4 py-3 font-medium', i > 0 && 'text-right')}>{h}</th>)}
+                {data.purposes.map((p) => <th key={p} className="whitespace-nowrap border-l border-slate-200 px-3 py-3 text-right font-medium">{p}</th>)}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 tabular-nums">
+              {data.rows.map((r) => (
+                <tr key={r.userId}>
+                  <td className="whitespace-nowrap px-4 py-2.5 font-medium">{r.name}</td>
+                  <td className="px-4 py-2.5 text-right">{r.planned}</td>
+                  <td className="px-4 py-2.5 text-right font-medium">{r.completed}</td>
+                  <td className={cx('px-4 py-2.5 text-right', r.missed > 0 && 'font-medium text-red-600')}>{r.missed}</td>
+                  <td className="px-4 py-2.5 text-right">{r.rescheduled}</td>
+                  <td className="px-4 py-2.5 text-right">{r.routeKm}</td>
+                  <td className="px-4 py-2.5 text-right">{r.trackedKm}</td>
+                  <td className={cx('px-4 py-2.5 text-right', Math.abs(r.gapKm) >= 10 ? 'font-medium text-amber-700' : 'text-slate-500')} title="Tracked minus route: a large gap means travel between visits that the check-ins don't explain">{r.gapKm > 0 ? '+' : ''}{r.gapKm}</td>
+                  <td className="px-4 py-2.5 text-right">{r.orders}</td>
+                  <td className="px-4 py-2.5 text-right">{r.conversion == null ? '—' : `${r.conversion}%`}</td>
+                  {data.purposes.map((p) => <td key={p} className={cx('border-l border-slate-100 px-3 py-2.5 text-right', !r.byPurpose[p] && 'text-slate-300')}>{r.byPurpose[p] || '—'}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!data.rows.length && <p className="p-8 text-center text-sm text-slate-500">No visits planned in this period.</p>}
+        </Card>
+        <p className="text-xs text-slate-500">Route km is the straight line from one check-in to the next. Tracked km is the phone's GPS trail during the day. The visit-type columns count completed visits.</p>
+      </>}
     </div>
   );
 }

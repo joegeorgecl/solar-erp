@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { CalendarClock, Footprints, PhoneCall, Target, TrendingUp, Trophy, XCircle } from 'lucide-react';
 import { Card, PageHeader, Select, Spinner, Table, cx } from '../../components/ui';
 import { get } from '../../lib/api';
+import { lakh } from '../../lib/periods';
 
 type Dash = {
   from: string;
@@ -13,7 +14,11 @@ type Dash = {
   bySource: { name: string; count: number }[];
   byUser: { name: string; leads: number; won: number }[];
   daily: { date: string; count: number }[];
+  metrics: { leadToVisit: number | null; visitToQuote: number | null; quoteToWon: number | null; cycleDays: number | null; revenue: number; revenuePerSeller: number | null; sellers: number; referralRate: number | null };
+  conversion: { key: string; label: string; count: number; ofPrevious: number | null; ofLeads: number | null }[];
 };
+
+const pctText = (n: number | null) => (n == null ? "—" : `${n}%`);
 
 function range(preset: string): { from: Date; to: Date } {
   const now = new Date();
@@ -55,6 +60,7 @@ export default function SalesDashboardPage() {
 
 function Body({ d }: { d: Dash }) {
   const k = d.kpis;
+  const m = d.metrics;
   const maxFunnel = Math.max(1, ...d.funnel.map((f) => f.count));
   const maxDay = Math.max(1, ...d.daily.map((x) => x.count));
   const [hover, setHover] = useState<number | null>(null);
@@ -82,6 +88,43 @@ function Body({ d }: { d: Dash }) {
           </Card>
         </Link>
       </div>
+
+      <Card className="p-5">
+        <h2 className="font-semibold">Sales metrics</h2>
+        <p className="mb-4 text-sm text-slate-500">For the leads that came in this period. Sales cycle and revenue are for leads won in the period.</p>
+        <div className="grid gap-x-6 gap-y-4 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            ["Lead → visit", pctText(m.leadToVisit), "leads with a site visit fixed"],
+            ["Visit → quote", pctText(m.visitToQuote), "visited leads that got a quote"],
+            ["Quote → won", pctText(m.quoteToWon), "quoted leads that were won"],
+            ["Avg sales cycle", m.cycleDays == null ? "—" : `${m.cycleDays} days`, "from new lead to won"],
+            ["Revenue per salesperson", m.revenuePerSeller == null ? "—" : lakh(m.revenuePerSeller), m.sellers ? `${lakh(m.revenue)} across ${m.sellers}` : "no orders yet"],
+            ["Referral rate", pctText(m.referralRate), "new leads from referrals"],
+          ].map(([l, v, sub]) => (
+            <div key={l}>
+              <div className="text-xs text-slate-500">{l}</div>
+              <div className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{v}</div>
+              <div className="text-xs text-slate-400">{sub}</div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card className="p-5">
+        <h2 className="font-semibold">Conversion funnel</h2>
+        <p className="mb-4 text-sm text-slate-500">How far this period&apos;s new leads have got. The percentage is the share of the step before.</p>
+        <div className="space-y-2">
+          {d.conversion.map((c) => (
+            <div key={c.key} className="grid grid-cols-[11rem_1fr_7rem] items-center gap-3 text-sm">
+              <span className="truncate text-slate-700">{c.label}</span>
+              <span className="h-6 rounded bg-slate-100">
+                <span className="flex h-full items-center rounded bg-brand-500/85 px-2 text-xs font-medium text-white" style={{ width: `${Math.max(c.ofLeads ?? 0, c.count ? 4 : 0)}%` }}>{(c.ofLeads ?? 0) >= 12 ? c.count : ""}</span>
+              </span>
+              <span className="text-right tabular-nums"><b className="font-medium text-slate-800">{c.count}</b>{c.ofPrevious != null && <span className="ml-2 text-xs text-slate-500">{c.ofPrevious}%</span>}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-5">
         <Card className="p-5 lg:col-span-3">

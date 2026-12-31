@@ -243,6 +243,7 @@ export class VisitsController {
         where: { id },
         data: {
           ...(dto.scheduledAt && { scheduledAt: new Date(dto.scheduledAt) }),
+          ...(dto.scheduledAt && new Date(dto.scheduledAt).getTime() !== v.scheduledAt.getTime() && { rescheduled: { increment: 1 } }),
           ...(dto.purpose && { purpose: dto.purpose.trim() }),
           ...(dto.notes !== undefined && { notes: dto.notes?.trim() || null }),
           ...(dto.assignedToId !== undefined && { assignedToId: dto.assignedToId }),

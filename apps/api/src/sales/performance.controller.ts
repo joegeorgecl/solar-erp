@@ -3,9 +3,29 @@ import { IsDateString, IsIn, IsOptional } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
 import { dayKey, startOfDay, todayRange } from '../common/dates';
 import { PrismaService, Tx } from '../prisma/prisma.service';
+import { distanceM, routeKm } from '../common/geo';
 import { leadScope, teamUserIds } from './scope';
 
 const VIEW = ['leads.view_all', 'leads.view_team', 'leads.view_own'];
+
+class RangeQuery {
+  @IsOptional() @IsDateString() from?: string;
+  @IsOptional() @IsDateString() to?: string;
+}
+
+/** Gold for the top fifth of the ranking, silver down to the half, bronze for the rest (only people with results). */
+function tierOf(rank: number, n: number, scored: boolean) {
+  if (!scored) return null;
+  if (rank <= Math.max(1, Math.ceil(n * 0.2))) return 'Gold';
+  if (rank <= Math.ceil(n * 0.5)) return 'Silver';
+  return 'Bronze';
+}
+
+/** Position (1-based) of the first person with the same results as row i, so a tie never splits across tiers. */
+function firstTied<T>(rows: T[], i: number, key: (r: T) => number[]) {
+  const k = key(rows[i]).join();
+  return rows.findIndex((r) => key(r).join() === k) + 1;
+}
 
 class BoardQuery {
   @IsOptional() @IsIn(['telecalling', 'sales']) kind?: string;
@@ -57,7 +77,7 @@ export class PerformanceController {
           return { userId: id, name: who(id)!.name, role: who(id)!.roles.map((r) => r.role.name).join(', '), calls: c, connected: k, qualified: v, conversion: pct(v, k) };
         });
         rows.sort((a, b) => b.qualified - a.qualified || b.connected - a.connected || b.calls - a.calls);
-        return { kind: 'telecalling', from, to, rows: rows.map((r, i) => ({ rank: i + 1, ...r })) };
+        return { kind: 'telecalling', from, to, rows: rows.map((r, i) => ({ rank: i + 1, ...r, tier: tierOf(firstTied(rows, i, (x) => [x.qualified, x.connected, x.calls]), rows.length, r.qualified > 0 || r.connected > 0) })) };
       }
 
       const [visits, quotes, won] = await Promise.all([
@@ -76,7 +96,59 @@ export class PerformanceController {
         };
       });
       rows.sort((a, b) => b.revenue - a.revenue || b.orders - a.orders || b.visits - a.visits);
-      return { kind: 'sales', from, to, rows: rows.map((r, i) => ({ rank: i + 1, ...r })) };
+      return { kind: 'sales', from, to, rows: rows.map((r, i) => ({ rank: i + 1, ...r, tier: tierOf(firstTied(rows, i, (x) => [x.revenue, x.orders, x.visits]), rows.length, r.orders > 0 || r.visits > 0) })) };
+    });
+  }
+
+  /**
+   * Field visits per person for a period (default today): planned, done, missed, moved, and how far they went.
+   * "Route" is the straight line from one check-in to the next; "tracked" is the phone's GPS trail. A big gap is worth a look.
+   */
+  @Get('field')
+  @RequirePermissions(...VIEW)
+  field(@Auth() auth: AuthContext, @Query() q: RangeQuery) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const tz = auth.timezone;
+      const { start, end } = todayRange(tz);
+      const from = q.from ? new Date(q.from) : start;
+      const to = q.to ? new Date(q.to) : end;
+      const now = new Date();
+      const userIds = await visibleUsers(tx, auth);
+      const visits = await tx.visit.findMany({
+        where: { scheduledAt: { gte: from, lt: to }, assignedToId: userIds ? { in: userIds } : { not: null } },
+        select: { assignedToId: true, status: true, scheduledAt: true, purpose: true, rescheduled: true, checkInAt: true, checkInLat: true, checkInLng: true, leadId: true },
+        orderBy: { checkInAt: 'asc' },
+      });
+      const ids = [...new Set(visits.map((v) => v.assignedToId!))];
+      const [users, pings, won] = await Promise.all([
+        tx.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+        tx.locationPing.findMany({ where: { userId: { in: ids }, at: { gte: from, lt: to } }, select: { userId: true, lat: true, lng: true, accuracy: true }, orderBy: { at: 'asc' } }),
+        tx.lead.groupBy({ by: ['assignedToId'], where: { assignedToId: { in: ids }, stage: { kind: 'WON' }, closedAt: { gte: from, lt: to } }, _count: true }),
+      ]);
+      const purposes = [...new Set(visits.filter((v) => v.status === 'COMPLETED').map((v) => v.purpose))].sort();
+      const rows = ids.map((id) => {
+        const mine = visits.filter((v) => v.assignedToId === id);
+        const done = mine.filter((v) => v.status === 'COMPLETED');
+        const stops = mine.filter((v) => v.checkInAt && v.checkInLat != null && v.checkInLng != null).map((v) => ({ lat: v.checkInLat!, lng: v.checkInLng! }));
+        let route = 0;
+        for (let i = 1; i < stops.length; i++) route += distanceM(stops[i - 1], stops[i]);
+        const tracked = routeKm(pings.filter((p) => p.userId === id));
+        const routeKmVal = Math.round(route / 100) / 10;
+        const orders = won.find((w) => w.assignedToId === id)?._count ?? 0;
+        return {
+          userId: id, name: users.find((u) => u.id === id)?.name ?? 'Unknown',
+          planned: mine.filter((v) => v.status !== 'CANCELLED').length,
+          completed: done.length,
+          missed: mine.filter((v) => v.status === 'SCHEDULED' && v.scheduledAt < now).length,
+          cancelled: mine.filter((v) => v.status === 'CANCELLED').length,
+          rescheduled: mine.filter((v) => v.rescheduled > 0).length,
+          routeKm: routeKmVal, trackedKm: tracked, gapKm: Math.round((tracked - routeKmVal) * 10) / 10,
+          orders, conversion: pct(orders, done.length),
+          byPurpose: Object.fromEntries(purposes.map((p) => [p, done.filter((v) => v.purpose === p).length])),
+        };
+      }).sort((a, b) => b.completed - a.completed || b.planned - a.planned || a.name.localeCompare(b.name));
+      const sum = (k: 'planned' | 'completed' | 'missed' | 'rescheduled' | 'trackedKm') => Math.round(rows.reduce((s, r) => s + r[k], 0) * 10) / 10;
+      return { from, to, purposes, rows, totals: { planned: sum('planned'), completed: sum('completed'), missed: sum('missed'), rescheduled: sum('rescheduled'), trackedKm: sum('trackedKm') } };
     });
   }
 
@@ -140,6 +212,8 @@ export class PerformanceController {
 
       return {
         kpis: { pending, overdue, calls: callsToday.length, connected, qualified, newLeads: newLeads.length },
+        outcomes: Object.entries(callsToday.reduce<Record<string, number>>((a, c) => ({ ...a, [c.outcome ?? 'No outcome']: (a[c.outcome ?? 'No outcome'] ?? 0) + 1 }), {}))
+          .map(([outcome, count]) => ({ outcome, count })).sort((a, b) => b.count - a.count),
         hours,
         people,
         newLeads: newLeads.map(({ _count, ...l }) => ({ ...l, attempts: _count.activities })),

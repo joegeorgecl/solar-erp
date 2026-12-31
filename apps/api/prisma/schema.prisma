@@ -775,6 +775,7 @@ model Visit {
   remark          String?
   photos          String[] // file keys
   cancelReason    String?        @map("cancel_reason")
+  rescheduled     Int            @default(0) // times the date or time was moved
   createdAt       DateTime       @default(now()) @map("created_at")
   updatedAt       DateTime       @updatedAt @map("updated_at")
   forms           FormResponse[]

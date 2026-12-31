@@ -6,8 +6,11 @@ import { get } from '../../lib/api';
 import { useMe } from '../../lib/auth';
 import { lakh, PERIODS, periodRange, type Period } from '../../lib/periods';
 
-type Tele = { rank: number; userId: string; name: string; role: string; calls: number; connected: number; qualified: number; conversion: number | null };
-type Sales = { rank: number; userId: string; name: string; role: string; visits: number; quotes: number; orders: number; revenue: number; kw: number; conversion: number | null };
+type Tele = { rank: number; userId: string; name: string; role: string; calls: number; connected: number; qualified: number; conversion: number | null; tier: Tier | null };
+type Sales = { rank: number; userId: string; name: string; role: string; visits: number; quotes: number; orders: number; revenue: number; kw: number; conversion: number | null; tier: Tier | null };
+type Tier = 'Gold' | 'Silver' | 'Bronze';
+const TIER_STYLE: Record<Tier, string> = { Gold: 'bg-amber-50 text-amber-800 ring-amber-200', Silver: 'bg-slate-100 text-slate-700 ring-slate-200', Bronze: 'bg-orange-50 text-orange-800 ring-orange-200' };
+const TierBadge = ({ t }: { t: Tier | null }) => (t ? <span className={cx('rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset', TIER_STYLE[t])}>{t}</span> : <span className="text-slate-300">—</span>);
 type Board = { kind: 'telecalling'; rows: Tele[] } | { kind: 'sales'; rows: Sales[] };
 
 const MEDAL = ['text-amber-500', 'text-slate-400', 'text-orange-700'];
@@ -22,12 +25,12 @@ export default function LeaderboardPage() {
   const { data, isLoading } = useQuery({ queryKey: ['leaderboard', q], queryFn: () => get<Board>(`/sales/performance/leaderboard?${q}`) });
 
   const head = kind === 'telecalling'
-    ? ['Rank', 'Name', 'Calls', 'Connected', 'Visits fixed', 'Conversion']
-    : ['Rank', 'Name', 'Visits done', 'Quotes sent', 'Orders', 'Revenue', 'kW', 'Conversion'];
+    ? ['Rank', 'Name', 'Calls', 'Connected', 'Visits fixed', 'Conversion', 'Tier']
+    : ['Rank', 'Name', 'Visits done', 'Quotes sent', 'Orders', 'Revenue', 'kW', 'Conversion', 'Tier'];
 
   return (
     <div className="mx-auto max-w-6xl">
-      <PageHeader title="Leaderboard" subtitle={kind === 'telecalling' ? 'Ranked by visits fixed, then connected calls. Conversion = visits fixed ÷ connected calls.' : 'Ranked by revenue won, then orders. Conversion = orders ÷ visits done.'} />
+      <PageHeader title="Leaderboard" subtitle={kind === 'telecalling' ? 'Ranked by visits fixed, then connected calls. Conversion = visits fixed ÷ connected calls. Tier: gold for the top fifth, silver to the half, bronze after.' : 'Ranked by revenue won, then orders. Conversion = orders ÷ visits done. Tier: gold for the top fifth, silver to the half, bronze after.'} />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="flex rounded-lg border border-slate-300 bg-white p-0.5">
           {(['telecalling', 'sales'] as const).map((k) => (
@@ -85,6 +88,7 @@ export default function LeaderboardPage() {
                         <td className="px-4 py-3 text-right">{(x as Tele).connected}</td>
                         <td className="px-4 py-3 text-right font-medium">{(x as Tele).qualified}</td>
                         <td className="px-4 py-3 text-right">{(x as Tele).conversion == null ? '—' : `${(x as Tele).conversion}%`}</td>
+                        <td className="px-4 py-3 text-right"><TierBadge t={x.tier} /></td>
                       </>
                     ) : (
                       <>
@@ -94,6 +98,7 @@ export default function LeaderboardPage() {
                         <td className="px-4 py-3 text-right font-medium">{lakh((x as Sales).revenue)}</td>
                         <td className="px-4 py-3 text-right">{Math.round((x as Sales).kw * 100) / 100}</td>
                         <td className="px-4 py-3 text-right">{(x as Sales).conversion == null ? '—' : `${(x as Sales).conversion}%`}</td>
+                        <td className="px-4 py-3 text-right"><TierBadge t={x.tier} /></td>
                       </>
                     )}
                   </tr>

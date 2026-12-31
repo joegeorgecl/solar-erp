@@ -294,6 +294,47 @@ export class SalesSettingsController {
         tx.lead.findMany({ where: { AND: [scope, inRange] }, select: { createdAt: true } }),
       ]);
 
+      // Sales metrics. The funnel follows the leads that came in this period, so each step is a share of the one before.
+      const cohort = { AND: [scope, inRange] };
+      // A lead that reached a later step counts as past the earlier ones too (a walk-in can be quoted with no visit), so the funnel only narrows.
+      const wonW: Prisma.LeadWhereInput = { stage: { kind: 'WON' } };
+      const quotedW: Prisma.LeadWhereInput = { OR: [wonW, { quotes: { some: { sentAt: { not: null } } } }] };
+      const visitedW: Prisma.LeadWhereInput = { OR: [quotedW, { visits: { some: { status: 'COMPLETED' } } }] };
+      const fixedW: Prisma.LeadWhereInput = { OR: [visitedW, { visits: { some: { status: { not: 'CANCELLED' } } } }] };
+      const contactedW: Prisma.LeadWhereInput = { OR: [fixedW, { activities: { some: { type: 'CALL', outcome: 'Connected' } } }] };
+      const [contacted, visitFixed, visitDone, quoted, wonCohort, wonRows] = await Promise.all([
+        tx.lead.count({ where: { AND: [cohort, contactedW] } }),
+        tx.lead.count({ where: { AND: [cohort, fixedW] } }),
+        tx.lead.count({ where: { AND: [cohort, visitedW] } }),
+        tx.lead.count({ where: { AND: [cohort, quotedW] } }),
+        tx.lead.count({ where: { AND: [cohort, wonW] } }),
+        tx.lead.findMany({ where: { AND: [scope, { stage: { kind: 'WON' }, closedAt: { gte: from, lt: to } }] }, select: { createdAt: true, closedAt: true, estimatedValue: true, assignedToId: true } }),
+      ]);
+      const share = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 10 : null);
+      const sellers = new Set(wonRows.map((w) => w.assignedToId).filter(Boolean)).size;
+      const revenue = wonRows.reduce((s, w) => s + (w.estimatedValue ?? 0), 0);
+      const referralIds = new Set(sources.filter((s) => /referr?al/i.test(s.name)).map((s) => s.id));
+      const referrals = bySource.filter((b) => b.sourceId && referralIds.has(b.sourceId)).reduce((s, b) => s + b._count, 0);
+      const metrics = {
+        leadToVisit: share(visitFixed, created),
+        visitToQuote: share(quoted, visitDone),
+        quoteToWon: share(wonCohort, quoted),
+        cycleDays: wonRows.length ? Math.round((wonRows.reduce((s, w) => s + (w.closedAt!.getTime() - w.createdAt.getTime()), 0) / wonRows.length / 86_400_000) * 10) / 10 : null,
+        revenue,
+        revenuePerSeller: sellers ? Math.round(revenue / sellers) : null,
+        sellers,
+        referralRate: share(referrals, created),
+      };
+      const stepsIn = [
+        { key: 'leads', label: 'New leads', count: created },
+        { key: 'contacted', label: 'Reached on the phone', count: contacted },
+        { key: 'visit', label: 'Site visit fixed', count: visitFixed },
+        { key: 'visited', label: 'Site visit done', count: visitDone },
+        { key: 'quoted', label: 'Quote sent', count: quoted },
+        { key: 'won', label: 'Won', count: wonCohort },
+      ];
+      const conversion = stepsIn.map((s, i) => ({ ...s, ofPrevious: i ? share(s.count, stepsIn[i - 1].count) : null, ofLeads: share(s.count, created) }));
+
       const name = (list: { id: string; name: string }[], id: string | null) => (id ? list.find((x) => x.id === id)?.name ?? 'Unknown' : null);
       const perDay: Record<string, number> = {};
       for (const l of daily) {
@@ -317,6 +358,8 @@ export class SalesSettingsController {
           .map((b) => ({ name: name(users, b.assignedToId) ?? 'Unassigned', leads: b._count, won: wonByUser.find((w) => w.assignedToId === b.assignedToId)?._count ?? 0 }))
           .sort((a, b) => b.leads - a.leads),
         daily: days,
+        metrics,
+        conversion,
       };
     });
   }
