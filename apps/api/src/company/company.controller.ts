@@ -54,7 +54,7 @@ export class CompanyController {
       const ids = [...new Set(logs.map((l) => l.userId).filter(Boolean))] as string[];
       const users = await tx.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
       const names = new Map(users.map((u) => [u.id, u.name]));
-      return logs.map((l) => ({ ...l, userName: l.userId ? names.get(l.userId) ?? 'Unknown' : 'System' }));
+      return logs.map((l) => ({ ...l, userName: l.userId ? names.get(l.userId) ?? 'Unknown' : ((l.data as { by?: string } | null)?.by ?? 'System') }));
     });
   }
 }

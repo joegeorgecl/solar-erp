@@ -1,4 +1,5 @@
-import { Body, ConflictException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
+import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import {
   ArrayUnique,
@@ -15,7 +16,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
-import { PlatformOnly } from '../common/auth';
+import { Auth, AuthContext, PlatformOnly } from '../common/auth';
 import { MODULES } from '../common/permissions';
 import { PrismaService } from '../prisma/prisma.service';
 import { provisionCompany } from './provision';
@@ -51,6 +52,10 @@ class CreateCompanyDto {
   @IsOptional() @IsString() gstin?: string;
   @IsUUID() planId: string;
   @ValidateNested() @Type(() => AdminDto) admin: AdminDto;
+}
+
+class ResetPasswordDto {
+  @IsString() @MinLength(8, { message: 'The password needs at least 8 characters' }) password: string;
 }
 
 class UpdateCompanyDto {
@@ -128,6 +133,19 @@ export class PlatformController {
       (await this.db.user.findUnique({ where: { email } })) || (await this.db.platformAdmin.findUnique({ where: { email } }));
     if (taken) throw new ConflictException('That admin email is already used by another account');
     return provisionCompany(this.db, dto);
+  }
+
+  /** Set a new password for one of a company's admins, e.g. when the only admin is locked out. Shown in the company's activity log. */
+  @Post('companies/:id/admins/:userId/reset-password')
+  async resetAdminPassword(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('userId', ParseUUIDPipe) userId: string, @Body() dto: ResetPasswordDto) {
+    const u = await this.db.user.findFirst({ where: { id: userId, companyId: id, roles: { some: { role: { isSystem: true } } } }, select: { id: true } });
+    if (!u) throw new NotFoundException('Admin not found in this company');
+    if (!dto.password.trim()) throw new BadRequestException('Enter a password');
+    await this.db.$transaction([
+      this.db.user.update({ where: { id: userId }, data: { passwordHash: await bcrypt.hash(dto.password, 10) } }),
+      this.db.auditLog.create({ data: { companyId: id, userId: null, action: 'user.reset_password', entity: 'user', entityId: userId, data: { by: 'Software owner', platformAdminId: auth.id } } }),
+    ]);
+    return { ok: true };
   }
 
   @Patch('companies/:id')
