@@ -1,3 +1,4 @@
+import type { CustomFieldDef } from './sales';
 import { useQuery } from '@tanstack/react-query';
 import { get } from './api';
 
@@ -17,6 +18,7 @@ export interface DocsMeta {
   schemes: { id: string; name: string }[];
   users: Person[];
   can: { manage: boolean; settings: boolean; viewAll: boolean };
+  fields: CustomFieldDef[]; // the company's own case fields
 }
 export const useDocsMeta = () => useQuery({ queryKey: ['docs-meta'], queryFn: () => get<DocsMeta>('/docs/meta'), staleTime: 60_000 });
 
@@ -42,6 +44,7 @@ export interface CaseStep {
   items: DocItem[];
   followUps: { id: string; note: string; nextOn: string | null; done: boolean; createdAt: string; user: Person | null }[];
   canWork: boolean;
+  paidBy: string | null; // a payment step: the payment stage that ticks it
 }
 export interface CaseDetail {
   project: {
@@ -49,7 +52,7 @@ export interface CaseDetail {
     capacityKw: number | null; systemType: string | null; consumerNumber: string | null; ksebPhone: string | null; startDate: string | null; targetDate: string | null;
     financing: string; loanBank: string | null; loanStatus: string | null;
     subsidySchemeId: string | null; subsidyExpected: number | null; subsidyReceived: number | null; subsidyReceivedOn: string | null;
-    docsOwner: Person | null; manager: Person | null;
+    docsOwner: Person | null; manager: Person | null; docFields: Record<string, string | number | boolean>;
   };
   scheme: { id: string; name: string; calculated: number } | null;
   steps: CaseStep[];

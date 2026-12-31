@@ -1,7 +1,7 @@
 // The forms every company starts with. They can be changed in Sales settings / AMC settings.
 // Kept free of imports so the migration that seeds existing companies can be generated from it.
 
-export type FormFieldType = 'HEADING' | 'TEXT' | 'LONG_TEXT' | 'NUMBER' | 'YES_NO' | 'CHOICE' | 'MULTI' | 'DATE' | 'PHOTO' | 'SIGNATURE';
+export type FormFieldType = 'HEADING' | 'TEXT' | 'LONG_TEXT' | 'NUMBER' | 'YES_NO' | 'CHOICE' | 'MULTI' | 'DATE' | 'PHOTO' | 'VIDEO' | 'SIGNATURE';
 
 export interface FormField {
   key: string;
@@ -45,6 +45,7 @@ export const DEFAULT_FORMS: { name: string; appliesTo: 'SURVEY' | 'SERVICE' | 'Q
       f('Earthing available?', 'YES_NO'),
       f('Photos', 'HEADING'),
       f('Roof photos', 'PHOTO', { required: true }),
+      f('Roof 360° video', 'VIDEO', { hint: 'Walk round the roof slowly, filming every side and anything that casts shade' }),
       f('Meter and DB photos', 'PHOTO'),
       f('Proposed panel location', 'PHOTO'),
       f('Proposed inverter location', 'PHOTO'),

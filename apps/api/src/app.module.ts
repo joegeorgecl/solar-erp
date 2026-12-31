@@ -36,6 +36,7 @@ import { MoneyController } from './ops/money.controller';
 import { OpsReportsController } from './ops/ops-reports.controller';
 import { ItemsController } from './inventory/items.controller';
 import { StockController } from './inventory/stock.controller';
+import { ReceiptsController } from './inventory/receipts.controller';
 import { PoController } from './inventory/po.controller';
 import { MaterialsController } from './inventory/materials.controller';
 import { AmcController } from './amc/amc.controller';
@@ -48,7 +49,7 @@ import { EmployeesController } from './hr/employees.controller';
     PrismaModule,
     JwtModule.register({ global: true, secret: process.env.JWT_SECRET }),
   ],
-  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, PriceBooksController, QuotesController, ApprovalsController, OrdersController, PerformanceController, TargetsController, IncentivesController, VisitsController, AttendanceController, FilesController, NotificationsController, ProjectsController, TemplatesController, MoneyController, OpsReportsController, ItemsController, StockController, PoController, MaterialsController, AmcController, TicketsController, AttendanceHrController, EmployeesController, FormsController, WorkOrdersController, KitsController, SerialsController, DocsController, DeliveryController, TeamController],
+  controllers: [AuthController, PlatformController, CompanyController, UsersController, RolesController, TeamsController, RegionsController, SalesSettingsController, LeadsController, TasksController, NumberingController, CustomFieldsController, ProductsController, PriceBooksController, QuotesController, ApprovalsController, OrdersController, PerformanceController, TargetsController, IncentivesController, VisitsController, AttendanceController, FilesController, NotificationsController, ProjectsController, TemplatesController, MoneyController, OpsReportsController, ItemsController, StockController, ReceiptsController, PoController, MaterialsController, AmcController, TicketsController, AttendanceHrController, EmployeesController, FormsController, WorkOrdersController, KitsController, SerialsController, DocsController, DeliveryController, TeamController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }], // every route needs login unless marked @Public()
 })
 export class AppModule {}

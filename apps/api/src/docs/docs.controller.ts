@@ -7,6 +7,7 @@ import { plain } from '../common/decimal';
 import { ownsKey } from '../common/files.controller';
 import { notify } from '../common/notify';
 import { PrismaService, Tx } from '../prisma/prisma.service';
+import { cleanCustom, fieldsOf, fieldStore, FieldDto, ReorderDto } from '../sales/custom-fields';
 import { addDocChecklist, completeStep, event, isLocked, syncTriggers, today, type TemplateStep } from '../ops/workflow';
 import { checkSlabs, ensureDocsDefaults, quotaUse, subsidyFor, type Slab } from './subsidy';
 
@@ -23,6 +24,10 @@ class ListQuery {
   @IsOptional() @IsString() ownerId?: string; // a user id, or 'none'
   @IsOptional() @IsUUID() schemeId?: string;
   @IsOptional() @IsString() @MaxLength(40) stepKey?: string; // cases whose current docs step is this one
+}
+
+class CaseFieldsDto {
+  @IsObject() values: Record<string, unknown>;
 }
 
 class CaseDto {
@@ -116,12 +121,13 @@ export class DocsController {
   meta(@Auth() auth: AuthContext) {
     return this.prisma.tenant(auth.companyId, async (tx) => {
       await ensureDocsDefaults(tx, auth.companyId);
-      const [docTypes, schemes, users] = await Promise.all([
+      const [docTypes, schemes, users, fields] = await Promise.all([
         tx.docType.findMany({ where: { retired: false }, select: { id: true, name: true, authority: true }, orderBy: [{ authority: 'asc' }, { name: 'asc' }] }),
         tx.subsidyScheme.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
         tx.user.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+        fieldsOf(tx, 'doc_case'),
       ]);
-      return { docTypes, schemes, users, can: this.can(auth) };
+      return { docTypes, schemes, users, fields, can: this.can(auth) };
     });
   }
 
@@ -201,7 +207,7 @@ export class DocsController {
           capacityKw: p.capacityKw, systemType: p.systemType, consumerNumber: p.consumerNumber, ksebPhone: p.ksebPhone, startDate: p.startDate, targetDate: p.targetDate,
           financing: p.financing, loanBank: p.loanBank, loanStatus: p.loanStatus,
           subsidySchemeId: p.subsidySchemeId, subsidyExpected: p.subsidyExpected, subsidyReceived: p.subsidyReceived, subsidyReceivedOn: p.subsidyReceivedOn,
-          docsOwner: owner, manager,
+          docsOwner: owner, manager, docFields: p.docFields,
         },
         scheme: scheme && { id: scheme.id, name: scheme.name, calculated: subsidyFor(scheme, p.capacityKw?.toNumber()) },
         steps: docs.map((s) => ({
@@ -212,6 +218,10 @@ export class DocsController {
           items: items.filter((i) => i.stepId === s.id).map((i) => ({ ...i, requestedBy: nameOf(i.requestedById), receivedBy: nameOf(i.receivedById) })),
           followUps: followUps.filter((f) => f.stepId === s.id),
           canWork: this.mayWork(auth, p, s),
+          // Payment steps tick themselves once the money is confirmed; nobody marks them done by hand.
+          paidBy: s.paymentKey && p.value.toNumber() > 0
+            ? ((p.paymentPlan as { key: string; label: string }[] | null) ?? []).find((x) => x.key === s.paymentKey)?.label ?? s.paymentKey
+            : null,
         })),
         otherItems: items.filter((i) => !i.stepId || !docs.some((s) => s.id === i.stepId)).map((i) => ({ ...i, requestedBy: nameOf(i.requestedById), receivedBy: nameOf(i.receivedById) })),
         work: steps.filter((s) => s.track === 'work').map((s) => ({ name: s.name, status: s.status, doneAt: s.doneAt })),
@@ -268,6 +278,23 @@ export class DocsController {
       });
       if (changes.length) await event(tx, auth.companyId, id, auth.id, changes.join(', '));
       return plain(updated);
+    });
+  }
+
+  /** The company's own case fields (application numbers, portal IDs…), filled in by whoever runs the case. */
+  @Patch('cases/:id/fields')
+  caseFields(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CaseFieldsDto) {
+    return this.prisma.tenant(auth.companyId, async (tx) => {
+      const p = await this.find(tx, auth, id);
+      if (!this.mayWork(auth, p)) throw new ForbiddenException('Only the case owner or a documentation manager can change these');
+      const defs = await fieldsOf(tx, 'doc_case');
+      const values = cleanCustom(defs, dto.values, false);
+      const before = (p.docFields ?? {}) as Record<string, unknown>;
+      const changed = defs.filter((d) => d.key in values && values[d.key] !== (before[d.key] ?? null)).map((d) => d.label);
+      const merged = Object.fromEntries(Object.entries({ ...before, ...values }).filter(([, v]) => v !== null));
+      await tx.project.update({ where: { id }, data: { docFields: merged as Prisma.InputJsonObject } });
+      if (changed.length) await event(tx, auth.companyId, id, auth.id, `updated ${changed.join(', ')}`);
+      return { docFields: merged };
     });
   }
 
@@ -496,6 +523,37 @@ export class DocsController {
         canClose: !r.escalationClosedAt && (r.escalatedToId === auth.id || r.escalatedById === auth.id || auth.permissions.has('docs.manage')),
       }));
     });
+  }
+
+  // ---- Case fields ----
+
+  @Get('fields')
+  fields(@Auth() auth: AuthContext) {
+    return this.prisma.tenant(auth.companyId, (tx) => fieldsOf(tx, 'doc_case'));
+  }
+
+  @Post('fields')
+  @RequirePermissions('docs.settings')
+  createField(@Auth() auth: AuthContext, @Body() dto: FieldDto) {
+    return this.prisma.tenant(auth.companyId, (tx) => fieldStore.create(tx, auth, 'doc_case', dto));
+  }
+
+  @Patch('fields/:fieldId')
+  @RequirePermissions('docs.settings')
+  updateField(@Auth() auth: AuthContext, @Param('fieldId', ParseUUIDPipe) fieldId: string, @Body() dto: FieldDto) {
+    return this.prisma.tenant(auth.companyId, (tx) => fieldStore.update(tx, 'doc_case', fieldId, dto));
+  }
+
+  @Post('fields/reorder')
+  @RequirePermissions('docs.settings')
+  reorderFields(@Auth() auth: AuthContext, @Body() dto: ReorderDto) {
+    return this.prisma.tenant(auth.companyId, (tx) => fieldStore.reorder(tx, 'doc_case', dto.ids));
+  }
+
+  @Delete('fields/:fieldId')
+  @RequirePermissions('docs.settings')
+  removeField(@Auth() auth: AuthContext, @Param('fieldId', ParseUUIDPipe) fieldId: string) {
+    return this.prisma.tenant(auth.companyId, (tx) => fieldStore.remove(tx, auth, 'doc_case', fieldId));
   }
 
   // ---- Document catalog ----

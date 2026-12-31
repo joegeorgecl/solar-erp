@@ -1,9 +1,9 @@
 // Filling and viewing the forms a company designs (site survey, service checklist).
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, CheckCircle2, ClipboardList, Eraser, PenLine } from 'lucide-react';
+import { Camera, CheckCircle2, ClipboardList, Eraser, PenLine, Video, X } from 'lucide-react';
 import { get, post } from '../lib/api';
-import { isAnswered, progress, uploadFormPhoto, uploadSignature, type Answers, type FormField, type FormResponse, type FormsState } from '../lib/forms';
+import { isAnswered, progress, uploadFormPhoto, uploadSignature, uploadVideo, videoLink, type Answers, type FormField, type FormResponse, type FormsState } from '../lib/forms';
 import { Photo } from './field';
 import { Badge, Button, cx, ErrorText, Field, fmtDate, Input, Modal, Select, Spinner, useToast } from './ui';
 
@@ -159,9 +159,60 @@ function AnswerInput({ f, value, onChange, onBusy }: { f: FormField; value: unkn
         </div>
       );
     }
+    case 'VIDEO': return <VideoInput value={typeof value === 'string' ? value : null} onChange={onChange} onBusy={onBusy} />;
     case 'SIGNATURE': return <SignatureInput value={typeof value === 'string' ? value : null} onChange={onChange} onBusy={onBusy} />;
     default: return null;
   }
+}
+
+/** One video: record or pick it, watch it go up piece by piece, then play it back. */
+function VideoInput({ value, onChange, onBusy }: { value: string | null; onChange: (v: string | null) => void; onBusy: (d: number) => void }) {
+  const toast = useToast();
+  const [pct, setPct] = useState<number | null>(null);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    onBusy(1);
+    setPct(0);
+    try {
+      onChange(await uploadVideo(file, setPct));
+    } catch (e) {
+      toast('err', (e as Error).message);
+    }
+    setPct(null);
+    onBusy(-1);
+  };
+  if (pct !== null) {
+    return (
+      <div className="space-y-1.5">
+        <div className="text-sm text-slate-600">Uploading the video… {Math.round(pct * 100)}%</div>
+        <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-brand-500 transition-all" style={{ width: `${Math.max(3, pct * 100)}%` }} /></div>
+        <div className="text-xs text-slate-500">Keep this page open until it finishes.</div>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {value && (
+        <div className="relative inline-block">
+          <VideoPlayer k={value} />
+          <button type="button" onClick={() => onChange(null)} aria-label="Remove the video" className="absolute right-1.5 top-1.5 rounded-full bg-slate-900/60 p-1 text-white hover:bg-slate-900/80"><X className="size-3.5" /></button>
+        </div>
+      )}
+      <label className="flex w-fit cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+        <Video className="size-4" /> {value ? 'Replace video' : 'Record or add video'}
+        <input type="file" accept="video/mp4,video/quicktime,video/webm,video/*" capture="environment" className="hidden" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+      </label>
+      <div className="text-xs text-slate-500">Up to 200 MB: about 1½ minutes at 1080p. Lower the camera quality for a longer walk-round.</div>
+    </div>
+  );
+}
+
+/** Plays a stored video; it streams, so it can start before the whole file has arrived. */
+export function VideoPlayer({ k }: { k: string }) {
+  const { data: url, isError } = useQuery({ queryKey: ['video-link', k], queryFn: () => videoLink(k), staleTime: 90 * 60_000 });
+  if (isError) return <span className="text-sm text-red-600">Could not load the video</span>;
+  if (!url) return <div className="grid h-40 w-full max-w-sm place-items-center rounded-lg bg-slate-100 text-xs text-slate-500">Loading video…</div>;
+  return <video src={url} controls preload="metadata" playsInline className="max-h-80 w-full max-w-sm rounded-lg bg-black" />;
 }
 
 /** Signing with a finger or the mouse. The drawing is uploaded as a picture when "Use this signature" is pressed. */
@@ -254,6 +305,7 @@ export function FormView({ response }: { response: FormResponse }) {
         else if (f.type === 'DATE') shown = new Date(String(v)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
         else if (f.type === 'PHOTO') shown = <div className="flex flex-wrap gap-2">{(v as string[]).map((k) => <Photo key={k} k={k} />)}</div>;
         else if (f.type === 'SIGNATURE') shown = <Photo k={String(v)} />;
+        else if (f.type === 'VIDEO') shown = <VideoPlayer k={String(v)} />;
         else shown = <span className="whitespace-pre-wrap">{String(v)}</span>;
         return (
           <div key={f.key} className="grid gap-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">

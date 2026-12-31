@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Boxes, ClipboardCheck, IndianRupee, MapPin, PackageSearch, ShoppingCart, Trash2, Truck } from 'lucide-react';
+import { AlertTriangle, Boxes, ClipboardCheck, IndianRupee, MapPin, PackagePlus, PackageSearch, Plus, ShoppingCart, Trash2, Truck } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Select, Spinner, Table, cx, fmtDate, useToast } from '../../components/ui';
 import { ago } from '../../components/Notifications';
 import { get, post } from '../../lib/api';
@@ -139,18 +139,22 @@ interface Return { id: string; qty: number; source: string; reason: string | nul
 /** Stock that is not simply on a shelf: returns to check, damaged stock, on the road, left at sites. */
 export function StockAwayPage() {
   const can = useCan();
-  const [tab, setTab] = useState<'check' | 'damaged' | 'road' | 'sites' | 'checked' | 'short'>('check');
-  const [modal, setModal] = useState<{ kind: 'check'; r: Return } | { kind: 'scrap'; d: Away['damaged'][number] } | { kind: 'short'; s: Shortage } | 'log' | null>(null);
+  const [tab, setTab] = useState<'check' | 'damaged' | 'road' | 'sites' | 'checked' | 'short' | 'nopo'>('check');
+  const [modal, setModal] = useState<{ kind: 'check'; r: Return } | { kind: 'scrap'; d: Away['damaged'][number] } | { kind: 'short'; s: Shortage } | 'log' | 'receive' | null>(null);
+  const { data: noPo } = useQuery({ queryKey: ['inv-receipts'], queryFn: () => get<NoPoList>('/inv/receipts'), enabled: tab === 'nopo' });
   const { data: shortages } = useQuery({ queryKey: ['inv-shortages'], queryFn: () => get<Shortage[]>('/inv/shortages') });
   const { data, isLoading } = useQuery({ queryKey: ['inv-away'], queryFn: () => get<Away>('/inv/away') });
   const { data: returns } = useQuery({ queryKey: ['inv-returns', tab], queryFn: () => get<Return[]>(`/inv/returns${tab === 'checked' ? '?status=checked' : ''}`), enabled: tab === 'check' || tab === 'checked' });
   if (isLoading || !data) return <Spinner />;
-  const tabs: [typeof tab, string, number?][] = [['check', 'Returns to check', data.toCheck], ['damaged', 'Damaged', data.damaged.length], ['road', 'On the road', data.onRoad.length], ['sites', 'Left at sites', data.atSites.length], ['short', 'Shortages to settle', shortages?.length], ['checked', 'Checked returns']];
+  const tabs: [typeof tab, string, number?][] = [['check', 'Returns to check', data.toCheck], ['damaged', 'Damaged', data.damaged.length], ['road', 'On the road', data.onRoad.length], ['sites', 'Left at sites', data.atSites.length], ['short', 'Shortages to settle', shortages?.length], ['checked', 'Checked returns'], ['nopo', 'Received without a PO']];
   const val = (n: number, c: number) => rupees(n * c);
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Stock away" subtitle="Material that is not on the shelf: coming back, damaged, on its way to a site, or left over at one."
-        actions={can('stock.adjust', 'dispatch.manage') && <Button variant="secondary" onClick={() => setModal('log')}>Log a return</Button>} />
+        actions={<>
+          {can('po.receive') && <Button variant="secondary" onClick={() => setModal('receive')}><PackagePlus className="size-4" /> Receive without a PO</Button>}
+          {can('stock.adjust', 'dispatch.manage') && <Button variant="secondary" onClick={() => setModal('log')}>Log a return</Button>}
+        </>} />
       <div className="mb-4 flex flex-wrap gap-1 border-b border-slate-200">
         {tabs.map(([k, l, n]) => (
           <button key={k} onClick={() => setTab(k)} className={cx('-mb-px border-b-2 px-3 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>
@@ -158,6 +162,25 @@ export function StockAwayPage() {
           </button>
         ))}
       </div>
+
+      {tab === 'nopo' && (
+        <>
+          <p className="mb-3 text-sm text-slate-500">Goods that came in with no purchase order: a vendor's free replacement, material the customer supplied, stock from another branch. They enter stock like any receipt.</p>
+          <Table head={['Received', 'Number', 'From', 'Items', 'Warehouse', 'Value', 'By']} empty={!noPo?.receipts.length}>
+            {noPo?.receipts.map((r) => (
+              <tr key={r.id}>
+                <td className="whitespace-nowrap px-4 py-3">{shortDate(r.receivedOn, true)}</td>
+                <td className="whitespace-nowrap px-4 py-3 font-medium">{r.code}{r.reference && <div className="text-xs font-normal text-slate-500">Ref {r.reference}</div>}</td>
+                <td className="px-4 py-3">{r.vendor?.name ?? <span className="text-slate-500">No vendor</span>}<div className="text-xs text-slate-500">{r.source}</div></td>
+                <td className="px-4 py-3">{r.lines.map((l) => <div key={l.item}>{qty(l.qty)} {l.unit} {l.item}</div>)}{r.note && <div className="text-xs text-slate-500">{r.note}</div>}</td>
+                <td className="px-4 py-3">{r.warehouse.name}</td>
+                <td className="whitespace-nowrap px-4 py-3 tabular-nums">{r.value ? rupees(r.value) : <span className="text-slate-400">No cost</span>}</td>
+                <td className="px-4 py-3 text-slate-600">{r.user?.name ?? '—'}</td>
+              </tr>
+            ))}
+          </Table>
+        </>
+      )}
 
       {(tab === 'check' || tab === 'checked') && (
         <Table head={tab === 'check' ? ['Came back', 'Item', 'Qty', 'From', 'Warehouse', ''] : ['Checked', 'Item', 'Qty', 'Usable', 'Damaged', 'By']} empty={!returns?.length}>
@@ -232,10 +255,11 @@ export function StockAwayPage() {
           ))}
         </Table>
       )}
-      {modal && modal !== 'log' && modal.kind === 'short' && <ShortModal s={modal.s} onClose={() => setModal(null)} />}
-      {modal && modal !== 'log' && modal.kind === 'check' && <CheckModal r={modal.r} onClose={() => setModal(null)} />}
-      {modal && modal !== 'log' && modal.kind === 'scrap' && <ScrapModal d={modal.d} onClose={() => setModal(null)} />}
+      {typeof modal === 'object' && modal?.kind === 'short' && <ShortModal s={modal.s} onClose={() => setModal(null)} />}
+      {typeof modal === 'object' && modal?.kind === 'check' && <CheckModal r={modal.r} onClose={() => setModal(null)} />}
+      {typeof modal === 'object' && modal?.kind === 'scrap' && <ScrapModal d={modal.d} onClose={() => setModal(null)} />}
       {modal === 'log' && <LogReturnModal onClose={() => setModal(null)} />}
+      {modal === 'receive' && <ReceiveNoPoModal onClose={() => setModal(null)} onDone={() => setTab('nopo')} />}
     </div>
   );
 }
@@ -329,6 +353,77 @@ function LogReturnModal({ onClose }: { onClose: () => void }) {
       </div>
       <Field label="Warehouse"><Select value={wh} onChange={set('warehouseId')}>{meta?.warehouses.filter((w) => w.active).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></Field>
       <Field label="Why"><Input value={f.reason} onChange={set('reason')} /></Field>
+      <ErrorText error={save.error} />
+    </Modal>
+  );
+}
+
+interface NoPoList {
+  sources: string[];
+  receipts: {
+    id: string; code: string; source: string; reference: string | null; receivedOn: string; note: string | null; value: number;
+    warehouse: { name: string }; vendor: { id: string; name: string } | null; user: { name: string } | null;
+    lines: { item: string; unit: string; qty: number; unitCost: number | null }[];
+  }[];
+}
+
+const NO_PO_SOURCES = ['Vendor replacement', 'Free sample', 'Customer supplied', 'From another branch', 'Bought without a PO', 'Other'];
+
+/** Goods in with no purchase order behind them. */
+function ReceiveNoPoModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data: meta } = useInvMeta();
+  const open = meta?.warehouses.filter((w) => w.active) ?? [];
+  const [f, setF] = useState({ warehouseId: '', vendorId: '', source: NO_PO_SOURCES[0], reference: '', receivedOn: todayKey(), note: '' });
+  const [lines, setLines] = useState<{ itemId: string; qty: string; unitCost: string; serials: string }[]>([{ itemId: '', qty: '', unitCost: '', serials: '' }]);
+  const warehouseId = f.warehouseId || open.find((w) => w.isDefault)?.id || open[0]?.id || '';
+  const itemOf = (id: string) => meta?.items.find((i) => i.id === id);
+  const setLine = (i: number, k: keyof (typeof lines)[number], v: string) => setLines(lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  const filled = lines.filter((l) => l.itemId && Number(l.qty) > 0);
+  const serialsGood = filled.every((l) => !itemOf(l.itemId)?.serialTracked || serialsOk(l.serials, Number(l.qty)));
+  const save = useMutation({
+    mutationFn: () => post<{ code: string }>('/inv/receipts', {
+      warehouseId, vendorId: f.vendorId || null, source: f.source, reference: f.reference.trim() || null, receivedOn: f.receivedOn, note: f.note.trim() || null,
+      lines: filled.map((l) => ({ itemId: l.itemId, qty: Number(l.qty), unitCost: l.unitCost === '' ? null : Number(l.unitCost), ...(itemOf(l.itemId)?.serialTracked && { serials: splitSerials(l.serials) }) })),
+    }),
+    onSuccess: (r) => {
+      for (const k of ['inv-receipts', 'inv-items', 'inv-item', 'inv-dash', 'inv-meta']) qc.invalidateQueries({ queryKey: [k] });
+      toast('ok', `${r.code} received into stock`);
+      onDone();
+      onClose();
+    },
+  });
+  return (
+    <Modal open wide title="Receive without a PO" onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} disabled={!warehouseId || !filled.length || !serialsGood} onClick={() => save.mutate()}>Receive into stock</Button></>}>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Why there is no PO"><Select value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })}>{NO_PO_SOURCES.map((s) => <option key={s}>{s}</option>)}</Select></Field>
+        <Field label="Vendor" hint="Leave empty for the customer's own goods"><Select value={f.vendorId} onChange={(e) => setF({ ...f, vendorId: e.target.value })}><option value="">No vendor</option>{meta?.vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</Select></Field>
+        <Field label="Into warehouse"><Select value={warehouseId} onChange={(e) => setF({ ...f, warehouseId: e.target.value })}>{open.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</Select></Field>
+        <Field label="Invoice / DC number"><Input value={f.reference} maxLength={80} onChange={(e) => setF({ ...f, reference: e.target.value })} /></Field>
+        <Field label="Received on"><Input type="date" max={todayKey()} value={f.receivedOn} onChange={(e) => setF({ ...f, receivedOn: e.target.value })} /></Field>
+        <Field label="Note"><Input value={f.note} maxLength={500} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder="e.g. replacement for damaged panel" /></Field>
+      </div>
+      <h3 className="mb-2 mt-5 text-sm font-semibold">What arrived</h3>
+      <div className="space-y-3">
+        {lines.map((l, i) => {
+          const item = itemOf(l.itemId);
+          return (
+            <div key={i} className="rounded-lg border border-slate-200 p-3">
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                <Field label="Item"><Select value={l.itemId} onChange={(e) => setLine(i, 'itemId', e.target.value)}><option value="">Pick an item</option>{meta?.items.filter((x) => x.status !== 'DISCONTINUED').map((x) => <option key={x.id} value={x.id} disabled={lines.some((o, j) => j !== i && o.itemId === x.id)}>{x.name} · {x.sku}</option>)}</Select></Field>
+                <Field label={`Qty${item ? ` (${item.unit})` : ''}`}><Input type="number" min={0} step={item?.serialTracked ? 1 : 'any'} value={l.qty} onChange={(e) => setLine(i, 'qty', e.target.value)} /></Field>
+                <Field label="Cost / unit (₹)"><Input type="number" min={0} value={l.unitCost} onChange={(e) => setLine(i, 'unitCost', e.target.value)} placeholder="Free" /></Field>
+                <button type="button" onClick={() => setLines(lines.length > 1 ? lines.filter((_, j) => j !== i) : [{ itemId: '', qty: '', unitCost: '', serials: '' }])} className="self-end rounded p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="Remove line"><Trash2 className="size-4" /></button>
+              </div>
+              {item?.serialTracked && Number(l.qty) > 0 && <div className="mt-3"><Field label="Serial numbers"><SerialBox label={`${item.name} serial numbers`} need={Number(l.qty)} value={l.serials} onChange={(v) => setLine(i, 'serials', v)} /></Field></div>}
+            </div>
+          );
+        })}
+      </div>
+      <Button variant="secondary" className="mt-3" onClick={() => setLines([...lines, { itemId: '', qty: '', unitCost: '', serials: '' }])}><Plus className="size-4" /> Add item</Button>
+      <p className="mt-3 text-xs text-slate-500">Leave the cost empty for free goods (a replacement, the customer's own material): the item's average cost stays as it is.</p>
       <ErrorText error={save.error} />
     </Modal>
   );

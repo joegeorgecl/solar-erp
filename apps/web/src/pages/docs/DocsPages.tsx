@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Circle, Clock, FileText, Flag, Lock, MessageSquare, Paperclip, Plus, RotateCcw, Search, Send, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, Pencil, CheckCircle2, Circle, Clock, FileText, Flag, Lock, MessageSquare, Paperclip, Plus, RotateCcw, Search, Send, X } from 'lucide-react';
 import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Progress, Select, Spinner, Table, cx, fmtDate, useToast } from '../../components/ui';
 import { del, get, patch, post } from '../../lib/api';
 import { useMe } from '../../lib/auth';
 import { openFile, uploadDocument } from '../../lib/field';
 import { rupees, shortDate, todayKey, addDaysKey } from '../../lib/ops';
+import type { CustomFieldDef } from '../../lib/sales';
+import CustomFieldInput, { toFormValue } from '../sales/CustomFieldInput';
 import { DOC_ITEM_STATUS, useDocsMeta, type CaseDetail, type CaseList, type CaseStep, type DocItem, type Escalation, type Queue } from '../../lib/docs';
 
 const TABS: [string, string][] = [['open', 'Open'], ['escalated', 'Escalated'], ['done', 'Completed'], ['all', 'All']];
@@ -129,6 +131,8 @@ export function DocsCasePage() {
         </Card>
       </div>
 
+      <CaseFieldsCard c={c} />
+
       <div className="space-y-4">
         {c.steps.map((s) => <StepCard key={s.id} c={c} s={s} />)}
         {!c.steps.length && <Card className="p-6 text-sm text-slate-500">This project's workflow has no paperwork steps.</Card>}
@@ -151,6 +155,55 @@ export function DocsCasePage() {
       </div>
       {editing && <CaseModal c={c} onClose={() => setEditing(false)} onDone={refresh} />}
     </div>
+  );
+}
+
+/** The company's own case fields (application numbers, portal IDs…). Hidden until some are set up in Documentation settings. */
+function CaseFieldsCard({ c }: { c: CaseDetail }) {
+  const { data: meta } = useDocsMeta();
+  const [editing, setEditing] = useState(false);
+  const fields = (meta?.fields ?? []).filter((f) => f.active);
+  if (!fields.length) return null;
+  const v = c.project.docFields ?? {};
+  const show = (f: CustomFieldDef) => {
+    const x = v[f.key];
+    if (x === undefined || x === null || x === '') return <span className="text-slate-300">—</span>;
+    if (f.type === 'CHECKBOX') return x ? 'Yes' : 'No';
+    if (f.type === 'DATE') return shortDate(String(x), true);
+    if (f.type === 'NUMBER') return Number(x).toLocaleString('en-IN');
+    return String(x);
+  };
+  const missing = fields.filter((f) => f.required && (v[f.key] === undefined || v[f.key] === '')).length;
+  return (
+    <Card className="p-5">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold">Case details{missing > 0 && <span className="ml-2 text-xs font-normal text-amber-700">{missing} still to fill in</span>}</h2>
+        {c.can.work && <Button variant="secondary" onClick={() => setEditing(true)}><Pencil className="size-4" /> Edit</Button>}
+      </div>
+      <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        {fields.map((f) => <div key={f.id}><dt className="mb-0.5 text-xs text-slate-500">{f.label}{f.required && ' *'}</dt><dd className="text-slate-800">{show(f)}</dd></div>)}
+      </dl>
+      {editing && <CaseFieldsModal c={c} fields={fields} onClose={() => setEditing(false)} />}
+    </Card>
+  );
+}
+
+function CaseFieldsModal({ c, fields, onClose }: { c: CaseDetail; fields: CustomFieldDef[]; onClose: () => void }) {
+  const refresh = useCaseRefresh(c.project.id);
+  const toast = useToast();
+  const [vals, setVals] = useState<Record<string, string | boolean>>(() => Object.fromEntries(fields.map((f) => [f.key, toFormValue(c.project.docFields?.[f.key])])));
+  const save = useMutation({
+    mutationFn: () => patch(`/docs/cases/${c.project.id}/fields`, { values: Object.fromEntries(fields.map((f) => [f.key, vals[f.key] === '' ? null : vals[f.key]])) }),
+    onSuccess: () => { refresh(); toast('ok', 'Case details saved'); onClose(); },
+  });
+  return (
+    <Modal open title="Case details" onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button><Button loading={save.isPending} onClick={() => save.mutate()}>Save</Button></>}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {fields.map((f) => <CustomFieldInput key={f.id} field={f} value={vals[f.key]} onChange={(x) => setVals({ ...vals, [f.key]: x })} />)}
+      </div>
+      <ErrorText error={save.error} />
+    </Modal>
   );
 }
 
@@ -200,7 +253,8 @@ function StepCard({ c, s }: { c: CaseDetail; s: CaseStep }) {
             {c.can.manage && <Button variant="secondary" onClick={() => setModal('assign')}>Assign</Button>}
             {s.canWork && <Button variant="secondary" onClick={() => setModal('follow')}><MessageSquare className="size-4" /> Follow-up</Button>}
             {s.canWork && !openEsc && <Button variant="secondary" onClick={() => setModal('escalate')}><Flag className="size-4" /> Escalate</Button>}
-            {s.canWork && !s.locked && <Button onClick={() => setModal('done')}><Check className="size-4" /> Mark done</Button>}
+            {s.canWork && !s.locked && !s.paidBy && <Button onClick={() => setModal('done')}><Check className="size-4" /> Mark done</Button>}
+            {s.paidBy && <span className="self-center text-xs text-slate-500">Ticks itself once the “{s.paidBy}” payment is logged and confirmed</span>}
           </div>
         )}
       </div>

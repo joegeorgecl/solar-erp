@@ -6,21 +6,26 @@ import { Badge, Button, Card, ErrorText, Field, Input, Modal, PageHeader, Progre
 import { get, patch, post } from '../../lib/api';
 import { useCan } from '../../lib/auth';
 import { rupees, shortDate } from '../../lib/ops';
+import { CustomFieldsEditor } from '../../components/CustomFieldsEditor';
 import { QUOTA_PERIOD, subsidyFor, type DocType, type Scheme, type Slab } from '../../lib/docs';
 
 /** Documentation settings: the document catalog and the subsidy schemes (with their limits). */
 export function DocsSettingsPage() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'schemes' ? 'schemes' : 'catalog';
+  const tab = params.get('tab') === 'schemes' ? 'schemes' : params.get('tab') === 'fields' ? 'fields' : 'catalog';
   return (
     <div className="mx-auto max-w-6xl">
       <PageHeader title="Documentation settings" subtitle="What documents you collect, and the subsidy schemes your customers use." />
       <div className="mb-5 flex gap-1 border-b border-slate-200">
-        {([['catalog', 'Document catalog'], ['schemes', 'Subsidy schemes & limits']] as const).map(([k, l]) => (
+        {([['catalog', 'Document catalog'], ['schemes', 'Subsidy schemes & limits'], ['fields', 'Case fields']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setParams(k === 'catalog' ? {} : { tab: k })} className={cx('-mb-px whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-slate-500 hover:text-slate-800')}>{l}</button>
         ))}
       </div>
-      {tab === 'catalog' ? <Catalog /> : <Schemes />}
+      {tab === 'catalog' ? <Catalog /> : tab === 'fields' ? (
+        <CustomFieldsEditor base="/docs/fields" queryKey="docs-fields" alsoRefresh={['docs-meta', 'docs-case']}
+          intro="Extra details you record on each documentation case, such as the KSEB application number, MNRE portal ID or net-meter number. They show on every case, where the case owner fills them in."
+          requiredLabel="Needed before the paperwork is complete" deleteNote="Values already saved on cases are kept but hidden." />
+      ) : <Schemes />}
     </div>
   );
 }

@@ -22,6 +22,7 @@ export interface Move {
   projectId?: string | null;
   poId?: string | null;
   dispatchId?: string | null;
+  receiptId?: string | null; // goods received without a PO
   reference?: string | null;
   note?: string | null;
   userId?: string | null;
@@ -67,7 +68,7 @@ export async function applyMove(tx: Tx, m: Move) {
   await tx.stockMove.create({
     data: {
       companyId: m.companyId, warehouseId: m.warehouseId, itemId: m.itemId, type: m.type, qty: q3(m.qty), unitCost: m.unitCost ?? null,
-      projectId: m.projectId ?? null, poId: m.poId ?? null, dispatchId: m.dispatchId ?? null, reference: m.reference ?? null, note: m.note ?? null, userId: m.userId ?? null,
+      projectId: m.projectId ?? null, poId: m.poId ?? null, dispatchId: m.dispatchId ?? null, receiptId: m.receiptId ?? null, reference: m.reference ?? null, note: m.note ?? null, userId: m.userId ?? null,
     },
   });
 }

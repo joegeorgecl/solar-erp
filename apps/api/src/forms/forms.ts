@@ -1,11 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
-import { ownsKey } from '../common/files.controller';
+import { isVideoKey, ownsKey } from '../common/files.controller';
 import type { Tx } from '../prisma/prisma.service';
 import { DEFAULT_FORMS, type FormField, type FormFieldType } from './default-forms';
 
 export type { FormField, FormFieldType };
 
-export const FIELD_TYPES: FormFieldType[] = ['HEADING', 'TEXT', 'LONG_TEXT', 'NUMBER', 'YES_NO', 'CHOICE', 'MULTI', 'DATE', 'PHOTO', 'SIGNATURE'];
+export const FIELD_TYPES: FormFieldType[] = ['HEADING', 'TEXT', 'LONG_TEXT', 'NUMBER', 'YES_NO', 'CHOICE', 'MULTI', 'DATE', 'PHOTO', 'VIDEO', 'SIGNATURE'];
 export const MAX_PHOTOS = 10;
 
 export type Applies = 'SURVEY' | 'SERVICE' | 'QC';
@@ -64,7 +64,8 @@ const isFilled = (v: unknown) => v !== undefined && v !== null && v !== '' && !(
 export function cleanAnswers(companyId: string, fields: FormField[], input: Record<string, unknown>) {
   const answers: Record<string, unknown> = {};
   const missing: string[] = [];
-  const ownFile = (k: unknown) => typeof k === 'string' && ownsKey(companyId, k) && k.includes('/form/');
+  const ownFile = (k: unknown) => typeof k === 'string' && ownsKey(companyId, k) && k.includes('/form/') && !isVideoKey(k);
+  const ownVideo = (k: unknown) => typeof k === 'string' && ownsKey(companyId, k) && k.includes('/form/') && isVideoKey(k);
   for (const f of fields) {
     if (f.type === 'HEADING') continue;
     const v = input?.[f.key];
@@ -106,6 +107,10 @@ export function cleanAnswers(companyId: string, fields: FormField[], input: Reco
         break;
       case 'PHOTO':
         if (!Array.isArray(v) || v.length > MAX_PHOTOS || !v.every(ownFile)) bad('upload the photos again');
+        answers[f.key] = v;
+        break;
+      case 'VIDEO':
+        if (!ownVideo(v)) bad('upload the video again');
         answers[f.key] = v;
         break;
       case 'SIGNATURE':

@@ -241,3 +241,4 @@ export const waLink = (p: string) => {
   if (d.length === 10) d = '91' + d;
   return `https://wa.me/${d}`;
 };
+export const FIELD_TYPES: Record<CustomFieldDef['type'], string> = { TEXT: 'Text', NUMBER: 'Number', DATE: 'Date', SELECT: 'Dropdown', CHECKBOX: 'Yes / no', CALCULATED: 'Calculated (formula)' };

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { CustomField } from '@prisma/client';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/auth';
@@ -73,13 +73,13 @@ export function cleanCustom(defs: CustomField[], input: Record<string, unknown> 
   return values;
 }
 
-export const leadFields = (tx: Tx) => tx.customField.findMany({ where: { entity: 'lead' }, orderBy: { sortOrder: 'asc' } });
+export const leadFields = (tx: Tx) => fieldsOf(tx, 'lead');
 
 /** "Roof type" → "roof_type" */
 const slug = (label: string) =>
   label.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'field';
 
-class FieldDto {
+export class FieldDto {
   @IsString() @MinLength(1) @MaxLength(60) label: string;
   @IsIn(TYPES) type: (typeof TYPES)[number];
   @IsOptional() @IsArray() @ArrayMaxSize(100) @IsString({ each: true }) options?: string[];
@@ -90,8 +90,78 @@ class FieldDto {
   @IsOptional() @IsString() @MaxLength(40) group?: string;
 }
 
-class ReorderDto {
+export class ReorderDto {
   @IsArray() @IsUUID('4', { each: true }) ids: string[];
+}
+
+/** Lead fields live under "lead"; documentation case fields under "doc_case". */
+export type FieldEntity = 'lead' | 'doc_case';
+export const fieldsOf = (tx: Tx, entity: FieldEntity) => tx.customField.findMany({ where: { entity }, orderBy: { sortOrder: 'asc' } });
+
+/** Create, edit, reorder and delete fields of one kind of record. Calculated fields are for leads only. */
+export const fieldStore = {
+  async create(tx: Tx, auth: AuthContext, entity: FieldEntity, dto: FieldDto) {
+    if (entity !== 'lead' && dto.type === 'CALCULATED') throw new BadRequestException('Calculated fields are only for leads');
+    const options = fieldOptions(dto);
+    const existing = await fieldsOf(tx, entity);
+    const formula = checkFieldFormula(dto, existing);
+    let key = slug(dto.label);
+    for (let i = 2; existing.some((f) => f.key === key); i++) key = `${slug(dto.label)}_${i}`;
+    const f = await tx.customField.create({
+      data: {
+        companyId: auth.companyId, entity, key, label: dto.label.trim(), type: dto.type, options,
+        required: dto.type !== 'CALCULATED' && !!dto.required, sortOrder: existing.length, formula, group: entity === 'lead' ? dto.group?.trim() || null : null,
+      },
+    });
+    await audit(tx, auth, 'field.create', 'custom_field', f.id, { entity, label: f.label, type: f.type });
+    return f;
+  },
+  /** The type can't change once created: existing values would stop making sense. */
+  async update(tx: Tx, entity: FieldEntity, id: string, dto: FieldDto) {
+    const f = await tx.customField.findFirst({ where: { id, entity } });
+    if (!f) throw new NotFoundException('Field not found');
+    if (dto.type !== f.type) throw new BadRequestException("A field's type can't be changed. Add a new field instead.");
+    const formula = checkFieldFormula(dto, (await fieldsOf(tx, entity)).filter((x) => x.id !== id));
+    return tx.customField.update({
+      where: { id },
+      data: {
+        label: dto.label.trim(), options: fieldOptions(dto), required: dto.type !== 'CALCULATED' && !!dto.required, active: dto.active ?? f.active,
+        formula, group: entity === 'lead' ? dto.group?.trim() || null : null,
+      },
+    });
+  },
+  async reorder(tx: Tx, entity: FieldEntity, ids: string[]) {
+    await Promise.all(ids.map((id, i) => tx.customField.updateMany({ where: { id, entity }, data: { sortOrder: i } })));
+    return { ok: true };
+  },
+  /** Deleting removes the field from forms; values already saved are kept but hidden. */
+  async remove(tx: Tx, auth: AuthContext, entity: FieldEntity, id: string) {
+    const f = await tx.customField.findFirst({ where: { id, entity } });
+    if (!f) throw new NotFoundException('Field not found');
+    await tx.customField.delete({ where: { id } });
+    await audit(tx, auth, 'field.delete', 'custom_field', id, { entity, label: f.label });
+    return { ok: true };
+  },
+};
+
+/** A calculated field needs a formula that only uses known numbers. */
+function checkFieldFormula(dto: FieldDto, others: CustomField[]) {
+  if (dto.type !== 'CALCULATED') return null;
+  const src = dto.formula?.trim();
+  if (!src) throw new BadRequestException('Write the formula, e.g. {lead.capacity_kw} * 4');
+  let names: string[];
+  try { names = checkFormula(src); } catch (e) { throw new BadRequestException(`Formula: ${(e as Error).message}`); }
+  const known = new Set([...FORMULA_VARIABLES.map((v) => v.name), ...others.filter((o) => o.type === 'NUMBER' || o.type === 'CALCULATED').map((o) => `custom.${o.key}`)]);
+  const unknown = names.filter((n) => !known.has(n));
+  if (unknown.length) throw new BadRequestException(`Formula: unknown ${unknown.map((u) => `{${u}}`).join(', ')}. Use a lead value or another number field.`);
+  return src;
+}
+
+function fieldOptions(dto: FieldDto) {
+  if (dto.type !== 'SELECT') return [];
+  const opts = [...new Set((dto.options ?? []).map((o) => o.trim()).filter(Boolean))];
+  if (opts.length < 2) throw new BadRequestException('A dropdown needs at least two choices');
+  return opts;
 }
 
 @RequireModule('sales')
@@ -107,78 +177,24 @@ export class CustomFieldsController {
   @Post()
   @RequirePermissions('sales.settings')
   create(@Auth() auth: AuthContext, @Body() dto: FieldDto) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
-      const options = this.options(dto);
-      const existing = await leadFields(tx);
-      const formula = this.formula(dto, existing);
-      let key = slug(dto.label);
-      for (let i = 2; existing.some((f) => f.key === key); i++) key = `${slug(dto.label)}_${i}`;
-      const f = await tx.customField.create({
-        data: {
-          companyId: auth.companyId, entity: 'lead', key, label: dto.label.trim(), type: dto.type, options,
-          required: dto.type !== 'CALCULATED' && !!dto.required, sortOrder: existing.length, formula, group: dto.group?.trim() || null,
-        },
-      });
-      await audit(tx, auth, 'field.create', 'custom_field', f.id, { label: f.label, type: f.type });
-      return f;
-    });
+    return this.prisma.tenant(auth.companyId, (tx) => fieldStore.create(tx, auth, 'lead', dto));
   }
 
-  /** The type can't change once created: existing values would stop making sense. */
   @Patch(':id')
   @RequirePermissions('sales.settings')
   update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: FieldDto) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
-      const f = await tx.customField.findUniqueOrThrow({ where: { id } });
-      if (dto.type !== f.type) throw new BadRequestException("A field's type can't be changed. Add a new field instead.");
-      const formula = this.formula(dto, (await leadFields(tx)).filter((x) => x.id !== id));
-      return tx.customField.update({
-        where: { id },
-        data: {
-          label: dto.label.trim(), options: this.options(dto), required: dto.type !== 'CALCULATED' && !!dto.required, active: dto.active ?? f.active,
-          formula, group: dto.group?.trim() || null,
-        },
-      });
-    });
+    return this.prisma.tenant(auth.companyId, (tx) => fieldStore.update(tx, 'lead', id, dto));
   }
 
   @Post('reorder')
   @RequirePermissions('sales.settings')
   reorder(@Auth() auth: AuthContext, @Body() dto: ReorderDto) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
-      await Promise.all(dto.ids.map((id, i) => tx.customField.update({ where: { id }, data: { sortOrder: i } })));
-      return { ok: true };
-    });
+    return this.prisma.tenant(auth.companyId, (tx) => fieldStore.reorder(tx, 'lead', dto.ids));
   }
 
-  /** Deleting removes the field from forms; values already saved on leads are kept but hidden. */
   @Delete(':id')
   @RequirePermissions('sales.settings')
   remove(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
-      const f = await tx.customField.delete({ where: { id } });
-      await audit(tx, auth, 'field.delete', 'custom_field', id, { label: f.label });
-      return { ok: true };
-    });
-  }
-
-  /** A calculated field needs a formula that only uses known numbers. */
-  private formula(dto: FieldDto, others: CustomField[]) {
-    if (dto.type !== 'CALCULATED') return null;
-    const src = dto.formula?.trim();
-    if (!src) throw new BadRequestException('Write the formula, e.g. {lead.capacity_kw} * 4');
-    let names: string[];
-    try { names = checkFormula(src); } catch (e) { throw new BadRequestException(`Formula: ${(e as Error).message}`); }
-    const known = new Set([...FORMULA_VARIABLES.map((v) => v.name), ...others.filter((o) => o.type === 'NUMBER' || o.type === 'CALCULATED').map((o) => `custom.${o.key}`)]);
-    const unknown = names.filter((n) => !known.has(n));
-    if (unknown.length) throw new BadRequestException(`Formula: unknown ${unknown.map((u) => `{${u}}`).join(', ')}. Use a lead value or another number field.`);
-    return src;
-  }
-
-  private options(dto: FieldDto) {
-    if (dto.type !== 'SELECT') return [];
-    const opts = [...new Set((dto.options ?? []).map((o) => o.trim()).filter(Boolean))];
-    if (opts.length < 2) throw new BadRequestException('A dropdown needs at least two choices');
-    return opts;
+    return this.prisma.tenant(auth.companyId, (tx) => fieldStore.remove(tx, auth, 'lead', id));
   }
 }

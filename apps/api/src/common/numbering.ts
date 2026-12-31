@@ -15,6 +15,7 @@ export const SERIES: { key: string; label: string; defaultPrefix: string }[] = [
   { key: 'item', label: 'Item codes (SKU)', defaultPrefix: 'IT-' },
   { key: 'po', label: 'Purchase orders', defaultPrefix: 'PO-' },
   { key: 'dispatch', label: 'Dispatch notes', defaultPrefix: 'DC-' },
+  { key: 'receipt', label: 'Goods received without a PO', defaultPrefix: 'GR-' },
   { key: 'route', label: 'Delivery routes', defaultPrefix: 'RT-' },
   { key: 'amc', label: 'AMC contracts', defaultPrefix: 'AMC-' },
   { key: 'ticket', label: 'Service tickets', defaultPrefix: 'TK-' },
