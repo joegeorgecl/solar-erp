@@ -19,7 +19,7 @@ import { ErrorsFilter } from './common/errors.filter';
 
 async function bootstrap() {
   if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not set');
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true }); // raw body: WhatsApp webhook signatures
   app.useBodyParser('json', { limit: '6mb' }); // visit photos arrive as base64 JSON
   app.setGlobalPrefix('api');
   app.enableCors({ origin: process.env.WEB_ORIGIN?.split(',') ?? true });

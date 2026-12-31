@@ -90,7 +90,9 @@ export default function LeadDetailPage() {
           {can('leads.edit') && l.stage.kind === 'OPEN' && !l.closurePending && <Button onClick={() => setClosing(true)}><Handshake className="size-4" /> Close order</Button>}
           {can('leads.edit') && l.stage.kind !== 'LOST' && <Button variant="secondary" title="Ask for a place on a subsidy scheme whose places are used up" onClick={() => setAskingRoom(true)}>Subsidy room</Button>}
           <Button variant="secondary" onClick={() => startCall(l)}><Phone className="size-4" /> Call</Button>
-          <a href={waLink(l.phone)} target="_blank" rel="noreferrer"><Button variant="secondary"><MessageCircle className="size-4" /> WhatsApp</Button></a>
+          {me?.modules?.includes('whatsapp')
+            ? <Link to={`/whatsapp?phone=${encodeURIComponent(l.phone)}&name=${encodeURIComponent(l.name)}&lead=${l.id}`}><Button variant="secondary" title="Open the chat in the WhatsApp inbox"><MessageCircle className="size-4" /> WhatsApp</Button></Link>
+            : <a href={waLink(l.phone)} target="_blank" rel="noreferrer"><Button variant="secondary"><MessageCircle className="size-4" /> WhatsApp</Button></a>}
           {can('leads.edit') && <Button variant="secondary" onClick={() => setEditing(0)}><PencilLine className="size-4" /> Edit</Button>}
           {can('leads.delete') && <Button variant="danger" title="Delete lead" onClick={() => confirm(`Delete ${l.code} ${l.name}? Its history is deleted too. This cannot be undone.`) && remove.mutate()}><Trash2 className="size-4" /></Button>}
         </div>

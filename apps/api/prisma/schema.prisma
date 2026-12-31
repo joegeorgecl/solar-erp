@@ -139,7 +139,12 @@ model Company {
   regions        Region[]
   leads          Lead[]
 
-  itemSerials ItemSerial[]
+  itemSerials     ItemSerial[]
+  waAccount       WaAccount?
+  waConversations WaConversation[]
+  waMessages      WaMessage[]
+  waTemplates     WaTemplate[]
+  waAutomations   WaAutomation[]
 
   @@map("companies")
 }
@@ -224,6 +229,8 @@ model User {
   raisedTickets      ServiceTicket[]        @relation("TicketRaiser")
   closedTickets      ServiceTicket[]        @relation("TicketCloser")
   ticketEvents       TicketEvent[]
+  waChats            WaConversation[]       @relation("WaAssignee")
+  waSent             WaMessage[]            @relation("WaSender")
 
   @@unique([companyId, employeeCode])
   @@index([companyId])
@@ -442,6 +449,7 @@ model Lead {
   project           Project?
   documents         LeadDocument[]
   forms             FormResponse[]
+  waChats           WaConversation[]
 
   @@unique([companyId, code])
   @@index([companyId, stageId])
@@ -2197,4 +2205,115 @@ model FieldStaff {
   createdAt DateTime @default(now()) @map("created_at")
 
   @@map("field_staff")
+}
+
+// ───────── WhatsApp (Meta WhatsApp Business Cloud API) ─────────
+
+/// A company's WhatsApp Business number. Until it is connected the module runs in test mode:
+/// messages are kept in the inbox but nothing is sent.
+model WaAccount {
+  id              String    @id @default(uuid()) @db.Uuid
+  companyId       String    @unique @map("company_id") @db.Uuid
+  company         Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  live            Boolean   @default(false) // false: test mode
+  phoneNumberId   String?   @unique @map("phone_number_id") // Meta's id of the number; routes incoming webhooks to the company
+  wabaId          String?   @map("waba_id") // WhatsApp Business Account id, for templates
+  accessToken     String?   @map("access_token") // encrypted
+  appSecret       String?   @map("app_secret") // encrypted; checks that webhooks really come from Meta
+  verifyToken     String    @map("verify_token") // typed into Meta when setting up the webhook
+  displayPhone    String?   @map("display_phone")
+  verifiedName    String?   @map("verified_name")
+  autoCreateLeads Boolean   @default(true) @map("auto_create_leads") // a new number writing in becomes a lead
+  lastError       String?   @map("last_error")
+  lastWebhookAt   DateTime? @map("last_webhook_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  @@map("wa_accounts")
+}
+
+/// One chat with one customer number.
+model WaConversation {
+  id            String      @id @default(uuid()) @db.Uuid
+  companyId     String      @map("company_id") @db.Uuid
+  company       Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  phone         String // digits with country code, as WhatsApp gives it (919847012345)
+  name          String? // the customer's WhatsApp profile name or the lead name
+  leadId        String?     @map("lead_id") @db.Uuid
+  lead          Lead?       @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  assignedToId  String?     @map("assigned_to_id") @db.Uuid
+  assignedTo    User?       @relation("WaAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  lastMessageAt DateTime    @default(now()) @map("last_message_at")
+  lastInboundAt DateTime?   @map("last_inbound_at") // free text can only be sent within 24 hours of this
+  lastPreview   String?     @map("last_preview")
+  unread        Int         @default(0)
+  closed        Boolean     @default(false)
+  createdAt     DateTime    @default(now()) @map("created_at")
+  messages      WaMessage[]
+
+  @@unique([companyId, phone])
+  @@index([companyId, lastMessageAt])
+  @@index([companyId, leadId])
+  @@map("wa_conversations")
+}
+
+/// A message in or out. Outgoing ones are queued and sent by the background sender.
+model WaMessage {
+  id             String         @id @default(uuid()) @db.Uuid
+  companyId      String         @map("company_id") @db.Uuid
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  conversationId String         @map("conversation_id") @db.Uuid
+  conversation   WaConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  outgoing       Boolean
+  kind           String         @default("text") // text, template, image, document, audio, video, location, other
+  body           String
+  templateName   String?        @map("template_name")
+  params         Json? // template: { language, values: { name: value } }
+  status         String // received, queued, sending, sent, delivered, read, failed, test (test mode: kept, not sent)
+  error          String?
+  metaId         String?        @map("meta_id") // WhatsApp's message id, matches delivery updates
+  auto           String? // automatic message: the event that sent it
+  sentById       String?        @map("sent_by_id") @db.Uuid
+  sentBy         User?          @relation("WaSender", fields: [sentById], references: [id], onDelete: SetNull)
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  @@index([conversationId, createdAt])
+  @@index([metaId])
+  @@index([status])
+  @@map("wa_messages")
+}
+
+/// A message template. Meta must approve a template before it can start a chat or be sent after 24 hours.
+/// Values are named: {{name}}, {{date}} and so on.
+model WaTemplate {
+  id          String         @id @default(uuid()) @db.Uuid
+  companyId   String         @map("company_id") @db.Uuid
+  company     Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String // lowercase_with_underscores, as Meta requires
+  language    String         @default("en")
+  category    String         @default("UTILITY") // UTILITY or MARKETING
+  body        String
+  status      String         @default("draft") // draft, pending, approved, rejected (from Meta)
+  reason      String? // why Meta rejected it
+  metaId      String?        @map("meta_id")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+  automations WaAutomation[]
+
+  @@unique([companyId, name, language])
+  @@map("wa_templates")
+}
+
+/// Send a template automatically when something happens (visit booked, quote sent...).
+model WaAutomation {
+  id         String      @id @default(uuid()) @db.Uuid
+  companyId  String      @map("company_id") @db.Uuid
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  event      String
+  templateId String?     @map("template_id") @db.Uuid
+  template   WaTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  enabled    Boolean     @default(false)
+
+  @@unique([companyId, event])
+  @@map("wa_automations")
 }

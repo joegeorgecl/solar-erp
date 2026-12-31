@@ -95,6 +95,10 @@ export const PERMISSIONS: PermissionDef[] = [
   { key: 'tickets.raise', label: 'Raise service tickets and log complaints', group: 'AMC & service', module: 'amc' },
   { key: 'tickets.assign', label: 'Assign, reschedule, cancel and reopen tickets', group: 'AMC & service', module: 'amc' },
 
+  // WhatsApp. Everyone with the module sees and answers the chats given to them or to their leads.
+  { key: 'whatsapp.view_all', label: 'See and answer every WhatsApp chat, and hand chats out', group: 'WhatsApp', module: 'whatsapp' },
+  { key: 'whatsapp.settings', label: 'Connect the WhatsApp number; manage templates and automatic messages', group: 'WhatsApp', module: 'whatsapp' },
+
   // HR (Phase 9). Attendance itself is in the Attendance group above and comes with Sales or HR.
   { key: 'employees.manage', label: 'Edit employee codes, departments, reporting managers and joining dates', group: 'HR', module: 'hr' },
 ];
@@ -137,7 +141,7 @@ export const DEFAULT_ROLES: { name: string; description: string; permissions: st
   {
     name: 'Manager',
     description: 'Sees the whole team and assigns work',
-    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve', 'orders.approve', 'targets.manage', 'visits.manage', 'attendance.view_team', 'attendance.approve', 'attendance.anywhere'],
+    permissions: ['users.view', 'leads.view_team', 'leads.create', 'leads.edit', 'leads.assign', 'leads.import', 'sales.dashboard', 'tasks.assign', 'quotes.create', 'quotes.approve', 'orders.approve', 'targets.manage', 'visits.manage', 'attendance.view_team', 'attendance.approve', 'attendance.anywhere', 'whatsapp.view_all'],
     maxDiscount: 10,
   },
   { name: 'Sales Executive', description: 'Works own leads and visits', permissions: ['leads.view_own', 'leads.create', 'leads.edit', 'quotes.create', 'attendance.anywhere'], maxDiscount: 5 },

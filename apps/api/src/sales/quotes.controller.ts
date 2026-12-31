@@ -9,6 +9,8 @@ import { startOfDay } from '../common/dates';
 import { plain, round2 } from '../common/decimal';
 import { nextCode } from '../common/numbering';
 import { ensureIds } from '../company/helpers';
+import { WaSender } from '../whatsapp/wa-sender';
+import { rupees, waAuto } from '../whatsapp/wa';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { notify, usersWithPermission } from '../common/notify';
 import { currentBook } from './products.controller';
@@ -100,7 +102,7 @@ const inr = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDi
 @RequireModule('sales')
 @Controller('sales/quotes')
 export class QuotesController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private sender: WaSender) {}
 
   @Get()
   @RequirePermissions(...VIEW)
@@ -251,16 +253,20 @@ export class QuotesController {
 
   @Post(':id/send')
   @RequirePermissions('quotes.create')
-  send(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
+  async send(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    const { q, wa } = await this.prisma.tenant(auth.companyId, async (tx) => {
       const quote = await this.find(tx, auth, id);
       this.mustChange(auth, quote);
       this.mustBeReady(quote, ['DRAFT', 'APPROVED']);
       const q = await tx.quote.update({ where: { id }, data: { status: 'SENT', sentAt: new Date() } });
       await this.log(tx, auth, quote.leadId, `Quote ${quote.number} sent: ${inr(quote.total.toNumber())}`, { quoteId: id, number: quote.number, event: 'sent' });
-      await tx.lead.update({ where: { id: quote.leadId }, data: { lastActivityAt: new Date() } });
-      return plain(q);
+      const lead = await tx.lead.update({ where: { id: quote.leadId }, data: { lastActivityAt: new Date() }, select: { id: true, name: true, phone: true } });
+      const kw = quote.capacityKw ? `${Number(quote.capacityKw)} kW` : 'rooftop';
+      const wa = await waAuto(tx, auth.companyId, 'quote_sent', { phone: lead.phone, name: lead.name, leadId: lead.id }, { name: lead.name, quote_number: quote.number, amount: rupees(quote.total.toNumber()), capacity: kw });
+      return { q: plain(q), wa };
     });
+    if (wa) this.sender.kick();
+    return q;
   }
 
   /** The customer said yes. Optionally closes the lead as won, with the quote total as its value. */

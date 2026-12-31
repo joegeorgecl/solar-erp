@@ -11,6 +11,7 @@ import { PING_EVERY_MS, sendPing, useToday } from '../lib/field';
 import { CallLogPrompt } from './field';
 import { NotificationBell } from './Notifications';
 import { cx } from './ui';
+import { useWaUnread } from '../lib/wa';
 
 export const MODULE_ICONS: Record<string, typeof Home> = {
   sales: TrendingUp,
@@ -25,7 +26,7 @@ export const MODULE_ICONS: Record<string, typeof Home> = {
 
 /** Where each module opens. Modules not built yet use the placeholder page. */
 export const moduleHome = (key: string) =>
-  key === 'sales' ? '/sales' : key === 'hr' ? '/attendance' : key === 'operations' ? '/ops' : key === 'coordinator' ? '/ops/planner' : key === 'inventory' ? '/inv' : key === 'documentation' ? '/docs' : key === 'amc' ? '/amc/tickets' : `/m/${key}`;
+  key === 'sales' ? '/sales' : key === 'hr' ? '/attendance' : key === 'operations' ? '/ops' : key === 'coordinator' ? '/ops/planner' : key === 'inventory' ? '/inv' : key === 'documentation' ? '/docs' : key === 'amc' ? '/amc/tickets' : key === 'whatsapp' ? '/whatsapp' : `/m/${key}`;
 
 const groupCls = 'px-3 pb-1 pt-5 text-xs font-semibold uppercase tracking-wider text-slate-500';
 
@@ -84,6 +85,7 @@ export default function AppLayout() {
   const loc = useLocation();
   const can = useCan();
   const pending = usePendingApprovals();
+  const waUnread = useWaUnread();
   // Sub-menus open for the module you are in; the arrow opens or closes one by hand until you move to another module.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const area = loc.pathname.split('/')[1];
@@ -141,6 +143,7 @@ export default function AppLayout() {
             : m.key === 'hr' ? loc.pathname.startsWith('/attendance') || loc.pathname.startsWith('/hr')
             : m.key === 'amc' ? loc.pathname.startsWith('/amc')
             : m.key === 'sales' ? loc.pathname.startsWith('/sales')
+            : m.key === 'whatsapp' ? loc.pathname.startsWith('/whatsapp')
             : null; // null: no sub-menu
           const subOpen = here !== null && (toggled[m.key] ?? here);
           return (
@@ -151,7 +154,7 @@ export default function AppLayout() {
                   <ChevronDown className={cx('size-4 transition-transform', !subOpen && '-rotate-90')} />
                 </button>
               )}
-              <NavLink to={home} end={m.key !== 'sales' && m.key !== 'operations' && m.key !== 'inventory' && m.key !== 'amc' && m.key !== 'hr' && m.key !== 'documentation'} className={m.key === 'operations' ? () => navCls({ isActive: loc.pathname.startsWith('/ops') && !(coordOn && loc.pathname.startsWith('/ops/planner')) }) : navCls}><Icon className="size-4" /> {m.name}</NavLink>
+              <NavLink to={home} end={m.key !== 'sales' && m.key !== 'operations' && m.key !== 'inventory' && m.key !== 'amc' && m.key !== 'hr' && m.key !== 'documentation' && m.key !== 'whatsapp'} className={m.key === 'operations' ? () => navCls({ isActive: loc.pathname.startsWith('/ops') && !(coordOn && loc.pathname.startsWith('/ops/planner')) }) : navCls}><Icon className="size-4" /> {m.name}{m.key === 'whatsapp' && waUnread > 0 && !subOpen && <span className="ml-auto mr-6 rounded-full bg-emerald-500 px-1.5 text-[11px] font-semibold text-white">{waUnread}</span>}</NavLink>
               {m.key === 'operations' && subOpen && (
                 <div className="mt-1 space-y-0.5">
                   {opsBoss && <NavLink to="/ops" end className={subCls}>Dashboard</NavLink>}
@@ -207,6 +210,13 @@ export default function AppLayout() {
                   {can('amc.view') && <NavLink to="/amc/contracts" className={subCls}>AMC contracts</NavLink>}
                   {can('amc.view') && <NavLink to="/amc/projects" className={subCls}>Completed projects</NavLink>}
                   {can('amc.manage') && <NavLink to="/amc/settings" className={subCls}>AMC settings</NavLink>}
+                </div>
+              )}
+              {m.key === 'whatsapp' && subOpen && (
+                <div className="mt-1 space-y-0.5">
+                  <NavLink to="/whatsapp" end className={subCls}>Inbox{waUnread > 0 && <span className="ml-2 rounded-full bg-emerald-500 px-1.5 text-[11px] font-semibold text-white">{waUnread}</span>}</NavLink>
+                  <NavLink to="/whatsapp/templates" className={subCls}>Templates</NavLink>
+                  {can('whatsapp.settings') && <NavLink to="/whatsapp/settings" className={subCls}>WhatsApp settings</NavLink>}
                 </div>
               )}
               {m.key === 'sales' && subOpen && (

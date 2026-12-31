@@ -7,6 +7,8 @@ import { Auth, AuthContext, RequireModule } from '../common/auth';
 import { todayRange } from '../common/dates';
 import { ownsKey } from '../common/files.controller';
 import { distanceM } from '../common/geo';
+import { WaSender } from '../whatsapp/wa-sender';
+import { dateParts, waAuto } from '../whatsapp/wa';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { notify } from '../common/notify';
 import { assertCanMoveTo } from './closing';
@@ -99,7 +101,7 @@ const isSurvey = (purpose: string) => /survey/i.test(purpose);
 @Controller('sales/visits')
 @RequireModule('sales')
 export class VisitsController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private sender: WaSender) {}
 
   @Get()
   list(@Auth() auth: AuthContext, @Query() q: VisitQuery) {
@@ -205,8 +207,8 @@ export class VisitsController {
   }
 
   @Post()
-  create(@Auth() auth: AuthContext, @Body() dto: VisitDto) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
+  async create(@Auth() auth: AuthContext, @Body() dto: VisitDto) {
+    const { visit, wa } = await this.prisma.tenant(auth.companyId, async (tx) => {
       await this.checkLead(tx, auth, dto.leadId);
       const assignedToId = dto.assignedToId ?? null;
       if (assignedToId) await this.checkAssignee(tx, auth, assignedToId);
@@ -224,13 +226,21 @@ export class VisitsController {
       });
       await this.tellAssignee(tx, auth, visit);
       await this.log(tx, auth, dto.leadId, 'Visit scheduled', `${visit.purpose} on ${fmt(auth.timezone, visit.scheduledAt)}${visit.assignedTo ? ` with ${visit.assignedTo.name}` : ''}`, visit.id);
-      return visit;
+      const wa = await waAuto(tx, auth.companyId, 'visit_scheduled', { phone: visit.lead.phone, name: visit.lead.name, leadId: visit.lead.id }, this.waValues(auth, visit));
+      return { visit, wa };
     });
+    if (wa) this.sender.kick();
+    return visit;
+  }
+
+  /** Values for the visit WhatsApp templates. */
+  private waValues(auth: AuthContext, v: { purpose: string; scheduledAt: Date; lead: { name: string }; assignedTo: { name: string } | null }) {
+    return { name: v.lead.name, purpose: v.purpose.toLowerCase(), ...dateParts(auth.timezone, v.scheduledAt), staff: v.assignedTo?.name ?? 'Our team member' };
   }
 
   @Patch(':id')
-  update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateVisitDto) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
+  async update(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateVisitDto) {
+    const { updated, wa } = await this.prisma.tenant(auth.companyId, async (tx) => {
       const v = await this.findVisible(tx, auth, id);
       if (v.status !== 'SCHEDULED') throw new BadRequestException('Only a visit that has not started can be changed');
       const mine = v.createdById === auth.id || v.assignedToId === auth.id;
@@ -255,8 +265,12 @@ export class VisitsController {
       if (dto.assignedToId !== undefined && dto.assignedToId !== v.assignedToId) changes.push(updated.assignedTo ? `given to ${updated.assignedTo.name}` : 'unassigned');
       if (dto.assignedToId && dto.assignedToId !== v.assignedToId) await this.tellAssignee(tx, auth, updated);
       if (changes.length) await this.log(tx, auth, v.leadId, 'Visit changed', `${updated.purpose}: ${changes.join(', ')}`, id);
-      return updated;
+      const moved = !!dto.scheduledAt && +new Date(dto.scheduledAt) !== +v.scheduledAt;
+      const wa = moved && (await waAuto(tx, auth.companyId, 'visit_rescheduled', { phone: updated.lead.phone, name: updated.lead.name, leadId: updated.lead.id }, this.waValues(auth, updated)));
+      return { updated, wa };
     });
+    if (wa) this.sender.kick();
+    return updated;
   }
 
   @Post(':id/check-in')

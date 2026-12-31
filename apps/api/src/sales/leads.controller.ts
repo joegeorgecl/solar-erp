@@ -664,27 +664,8 @@ export class LeadsController {
     return s.id;
   }
 
-  /** First matching active rule hands the lead to the next person in its list (round robin). */
-  private async autoAssign(tx: Tx, sourceId: string | null, regionId: string | null): Promise<string | null> {
-    const rules = await tx.assignmentRule.findMany({
-      where: {
-        active: true,
-        AND: [{ OR: [{ sourceId: null }, { sourceId }] }, { OR: [{ regionId: null }, { regionId }] }],
-      },
-      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
-    });
-    // The most specific rule wins: source and region > one of them > a catch-all. Ties keep their order.
-    const specificity = (r: { sourceId: string | null; regionId: string | null }) => (r.sourceId ? 1 : 0) + (r.regionId ? 1 : 0);
-    rules.sort((a, b) => specificity(b) - specificity(a));
-    for (const rule of rules) {
-      const active = await tx.user.findMany({ where: { id: { in: rule.userIds }, status: 'ACTIVE' }, select: { id: true } });
-      const pool = rule.userIds.filter((id) => active.some((a) => a.id === id));
-      if (!pool.length) continue;
-      const pick = pool[rule.cursor % pool.length];
-      await tx.assignmentRule.update({ where: { id: rule.id }, data: { cursor: { increment: 1 } } });
-      return pick;
-    }
-    return null;
+  private autoAssign(tx: Tx, sourceId: string | null, regionId: string | null) {
+    return autoAssignLead(tx, sourceId, regionId);
   }
 
   private log(tx: Tx, auth: AuthContext, leadId: string, type: 'CREATED' | 'NOTE' | 'CALL' | 'VISIT' | 'STAGE' | 'ASSIGN' | 'EDIT', x: { outcome?: string; remark?: string; data?: object } = {}) {
@@ -692,4 +673,27 @@ export class LeadsController {
       data: { companyId: auth.companyId, leadId, userId: auth.id, type, outcome: x.outcome || null, remark: x.remark || null, data: (x.data as any) ?? undefined },
     });
   }
+}
+
+/** First matching active rule hands the lead to the next person in its list (round robin). */
+export async function autoAssignLead(tx: Tx, sourceId: string | null, regionId: string | null): Promise<string | null> {
+  const rules = await tx.assignmentRule.findMany({
+    where: {
+      active: true,
+      AND: [{ OR: [{ sourceId: null }, { sourceId }] }, { OR: [{ regionId: null }, { regionId }] }],
+    },
+    orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+  });
+  // The most specific rule wins: source and region > one of them > a catch-all. Ties keep their order.
+  const specificity = (r: { sourceId: string | null; regionId: string | null }) => (r.sourceId ? 1 : 0) + (r.regionId ? 1 : 0);
+  rules.sort((a, b) => specificity(b) - specificity(a));
+  for (const rule of rules) {
+    const active = await tx.user.findMany({ where: { id: { in: rule.userIds }, status: 'ACTIVE' }, select: { id: true } });
+    const pool = rule.userIds.filter((id) => active.some((a) => a.id === id));
+    if (!pool.length) continue;
+    const pick = pool[rule.cursor % pool.length];
+    await tx.assignmentRule.update({ where: { id: rule.id }, data: { cursor: { increment: 1 } } });
+    return pick;
+  }
+  return null;
 }

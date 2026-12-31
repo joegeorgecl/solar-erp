@@ -5,6 +5,8 @@ import { Auth, AuthContext, RequireModule, RequirePermissions } from '../common/
 import { plain } from '../common/decimal';
 import { ownsKey } from '../common/files.controller';
 import { notify, usersWithPermission } from '../common/notify';
+import { WaSender } from '../whatsapp/wa-sender';
+import { rupees, waAuto } from '../whatsapp/wa';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { event, PaymentStage, projectScope, syncPaymentSteps } from './workflow';
 
@@ -89,7 +91,7 @@ export async function advanceBalances(tx: Tx, userIds?: string[]) {
 @RequireModule('operations')
 @Controller('ops')
 export class MoneyController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private sender: WaSender) {}
 
   // ── Customer payments ──
 
@@ -109,8 +111,8 @@ export class MoneyController {
 
   @Post('projects/:id/payments')
   @RequirePermissions('payments.log')
-  logPayment(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PaymentDto) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
+  async logPayment(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PaymentDto) {
+    const { pay, wa } = await this.prisma.tenant(auth.companyId, async (tx) => {
       const p = await tx.project.findFirst({ where: { AND: [projectScope(auth), { id }] } });
       if (!p) throw new NotFoundException('Project not found');
       if (p.status === 'CANCELLED' && !dto.refund) throw new BadRequestException('The project is cancelled; only refunds can be logged');
@@ -130,14 +132,22 @@ export class MoneyController {
       await event(tx, auth.companyId, id, auth.id, `${what} ${confirm ? 'recorded' : 'logged, waiting for accounts'}`);
       if (confirm) await syncPaymentSteps(tx, auth.companyId, id, auth.id);
       else await notify(tx, auth.companyId, auth.id, await usersWithPermission(tx, 'payments.confirm'), { kind: 'payment', title: `Confirm ${what.toLowerCase()}`, body: `${p.code} · ${p.name} · from ${auth.name}`, link: '/ops/payments' });
-      return plain(pay);
+      const wa = confirm && !dto.refund && (await this.waPaid(tx, auth, p, dto.amount));
+      return { pay: plain(pay), wa };
     });
+    if (wa) this.sender.kick();
+    return pay;
+  }
+
+  /** Thank the customer on WhatsApp for a confirmed payment, if that automatic message is on. */
+  private waPaid(tx: Tx, auth: AuthContext, p: { name: string; phone: string; code: string; leadId: string | null }, amount: number) {
+    return waAuto(tx, auth.companyId, 'payment_confirmed', { phone: p.phone, name: p.name, leadId: p.leadId }, { name: p.name, amount: rupees(amount), project: p.code });
   }
 
   @Post('payments/:id/decide')
   @RequirePermissions('payments.confirm')
-  decidePayment(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DecideDto) {
-    return this.prisma.tenant(auth.companyId, async (tx) => {
+  async decidePayment(@Auth() auth: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DecideDto) {
+    const wa = await this.prisma.tenant(auth.companyId, async (tx) => {
       const pay = await tx.customerPayment.findUnique({ where: { id }, include: { project: true } });
       if (!pay) throw new NotFoundException('Payment not found');
       if (pay.status !== 'PENDING') throw new BadRequestException('This payment was already decided');
@@ -147,8 +157,10 @@ export class MoneyController {
       await event(tx, auth.companyId, pay.projectId, auth.id, `${what} ${dto.approve ? 'confirmed' : `rejected: ${dto.note!.trim()}`}`);
       await notify(tx, auth.companyId, auth.id, [pay.loggedById], { kind: 'payment', title: `${what} ${dto.approve ? 'confirmed' : 'rejected'}`, body: `${pay.project.code} · ${pay.project.name}${dto.note ? ` · ${dto.note}` : ''}`, link: `/ops/projects/${pay.projectId}?tab=payments` });
       if (dto.approve) await syncPaymentSteps(tx, auth.companyId, pay.projectId, auth.id);
-      return { ok: true };
+      return dto.approve && !pay.refund && (await this.waPaid(tx, auth, pay.project, pay.amount.toNumber()));
     });
+    if (wa) this.sender.kick();
+    return { ok: true };
   }
 
   /** A confirmed payment that bounced or was entered by mistake. Payment steps follow the new total. */

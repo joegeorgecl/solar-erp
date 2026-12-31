@@ -73,6 +73,8 @@ import IncentivesPage from './pages/sales/IncentivesPage';
 import CompaniesPage from './pages/platform/CompaniesPage';
 import CompanyDetailPage from './pages/platform/CompanyDetailPage';
 import PlansPage from './pages/platform/PlansPage';
+import InboxPage from './pages/wa/InboxPage';
+import { WaSettingsPage, WaTemplatesPage } from './pages/wa/WaSetupPages';
 
 const qc = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
 
@@ -110,6 +112,9 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/" element={<Gate area="user"><AppLayout /></Gate>}>
               <Route index element={<HomePage />} />
               <Route path="m/:module" element={<ModulePage />} />
+              <Route path="whatsapp" element={<InboxPage />} />
+              <Route path="whatsapp/templates" element={<WaTemplatesPage />} />
+              <Route path="whatsapp/settings" element={<WaSettingsPage />} />
               <Route path="docs" element={<DocsPipelinePage />} />
               <Route path="docs/cases/:id" element={<DocsCasePage />} />
               <Route path="docs/queue" element={<DocsQueuePage />} />
